@@ -85,3 +85,4 @@ Most pages here were written as their milestone landed, and many open with a sta
 | [0005](decisions/0005-runtime-verifier-nonces.md) | Ephemeral verifier nonces and conservative crash handling |
 | [0006](decisions/0006-controller-generations.md) | Durable controller generations and fenced writes |
 | [0007](decisions/0007-runtime-ledger.md) | Runtime attempts in the shared ledger with fenced restores |
+| [0008](decisions/0008-membership-contract.md) | Users, memberships and roles in the synthetic contract (proposed) |
