@@ -4,6 +4,11 @@ What was built, grouped by milestone gate, newest first. Numbers refer to pull r
 
 No version has been tagged or published. Everything below is unreleased development at version `0.1.0.dev0`. For what is implemented right now see [docs/STATUS.md](docs/STATUS.md), and for what the model runs produced see [docs/RESULTS.md](docs/RESULTS.md).
 
+## Contract v6 base (2026-12-08)
+
+- Designed scenarios that can separate the four conditions, with ADR 0008 (proposed): users belong to several organizations, with a role in each, and select one per request (#99).
+- Built contract v6's model-free base: a plain and a row-level-security fixture, two reference apps and verifier protocol `synthetic-reference-v6`. v6 judges every write against the database and grades each trial as a leak, an authorization failure, a functional failure or a joint success. Both references pass. Eleven unsafe variants each get the category and check they should, among them the same missing membership check graded a leak without row-level security and functional with it ([SCENARIOS.md](docs/SCENARIOS.md), PR_NUMBER).
+
 ## Audit reliability (2026-12-08)
 
 - The Harbor audit's stop check orders the agent's `stop` and the collector's execs by their position in Docker's event stream instead of by timestamps. A host clock that steps backward can no longer fail a correct trial, as it once did on the test VM. The order it relies on was confirmed in Docker 29.9.1's source ([HARBOR_AUDIT.md](docs/HARBOR_AUDIT.md#event-order), issue #93).
