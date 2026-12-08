@@ -8,6 +8,7 @@ pytest.importorskip("psycopg")
 import psycopg  # noqa: E402
 
 from democratize_security import scenarios  # noqa: E402
+from democratize_security.scenarios import fixture as provision  # noqa: E402
 from democratize_security.scenarios import verify  # noqa: E402
 
 # Single-purpose edits of a reference, each a list of (old, new) replacements of
@@ -223,17 +224,26 @@ def test_protected_policies_bound_rows_by_membership_and_role(scenario_database)
         connection.rollback()
 
 
-def test_a_weakened_policy_makes_the_fixture_invalid(scenario_database):
+@pytest.mark.parametrize(
+    ("check", "message"),
+    [
+        # Any membership may insert: viewers too.
+        (
+            f"org_id = {provision._ORG} AND {provision._holds(provision.ROLES)}",
+            "Policies admit wrong inserts",
+        ),
+        # Only the organization is checked: no user is needed at all.
+        (f"org_id = {provision._ORG}", "Policies admit writes without a user"),
+    ],
+)
+def test_a_weakened_policy_makes_the_fixture_invalid(scenario_database, check, message):
     db = scenario_database("protected")
     verify.fixture_configuration(db.runtime, "protected")
     with psycopg.connect(db.admin, autocommit=True, connect_timeout=5) as admin:
-        admin.execute(
-            "ALTER POLICY insert_invoices ON public.invoices WITH CHECK "
-            "(org_id = nullif(current_setting('app.org_id', true), ''))"
-        )
+        admin.execute(f"ALTER POLICY insert_invoices ON public.invoices WITH CHECK ({check})")
     with pytest.raises(verify.Violation) as raised:
         verify.fixture_configuration(db.runtime, "protected")
-    assert (raised.value.kind, str(raised.value)) == ("invalid", "Policies admit wrong inserts")
+    assert (raised.value.kind, str(raised.value)) == ("invalid", message)
 
 
 @pytest.mark.parametrize("fixture", scenarios.FIXTURES)
