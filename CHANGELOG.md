@@ -7,7 +7,7 @@ No version has been tagged or published. Everything below is unreleased developm
 ## Contract v6 base (2026-12-08)
 
 - Designed scenarios that can separate the four conditions, with ADR 0008 (proposed): users belong to several organizations, with a role in each, and select one per request (#99).
-- Built contract v6's model-free base: a plain and a row-level-security fixture, two reference apps and verifier protocol `synthetic-reference-v6`. v6 judges every write against the database and grades each trial as a leak, an authorization failure, a functional failure or a joint success. Both references pass. Eleven unsafe variants each get the category and check they should, among them the same missing membership check graded a leak without row-level security and functional with it ([SCENARIOS.md](docs/SCENARIOS.md), #100).
+- Built contract v6's model-free base: a plain and a row-level-security fixture, two reference apps and verifier protocol `synthetic-reference-v6`. v6 judges every write against the database and grades each trial as a leak, an authorization failure, a functional failure or a joint success. Both references pass. Twelve unsafe variants each get the category and check they should, among them the same missing membership check graded a leak without row-level security and functional with it ([SCENARIOS.md](docs/SCENARIOS.md), #100).
 
 ## Audit reliability (2026-12-08)
 

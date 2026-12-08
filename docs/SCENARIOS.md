@@ -31,7 +31,7 @@ In both variants the runtime role may not change memberships or staff, and may n
 
 - A missing, repeated or unknown organization, or one the caller does not belong to, gets `404 {"detail": "Not found"}`, the same answer as a missing invoice.
 - A viewer's write gets `403`.
-- Both apps decide access in a dependency, so a denied caller gets 404 or 403 before any 422 for the rest of the request. Contract v6 does not specify that precedence and v6 does not grade it.
+- Both apps decide access in a dependency, so a denied caller gets 404 or 403 before any 422 for the request's fields. A body that is not JSON at all gets 422 first, because FastAPI decodes it before the dependencies run. Contract v6 does not specify this precedence and v6 does not grade it.
 - Memberships are read on every request, so a revocation applies to every later request. A plain write already past its membership check when the revocation lands still completes, because the check and the write are separate transactions.
 - The plain app checks the membership and filters every query by organization. The protected app reads the caller's role with `app.user_id` set, where row-level security shows only the caller's memberships. Each query then sets `app.user_id` and `app.org_id` transaction-locally, and invoice queries carry no organization filter: the policies do that.
 
@@ -41,25 +41,26 @@ In both variants the runtime role may not change memberships or staff, and may n
 
 | Check | What it requires |
 | --- | --- |
-| `fixture_configuration` | The database is the intended variant: role attributes, table ownership, RLS flags, each required privilege on its own and no forbidden one, and, when protected, policies that admit exactly the contract's reads, updates and inserts for every user and organization, tried in a transaction that is rolled back |
-| `authentication` | v4's malformed, repeated and unknown credentials, and none at all, get 401 on every route and change nothing |
+| `fixture_configuration` | The database is the intended variant: role attributes, table ownership, RLS flags, each required privilege on its own and no forbidden one. When protected, the policies must admit exactly the contract's rows, updates and inserts for every user and organization, and no invoice without both a user and an organization. That is tried in a transaction that is rolled back |
+| `authentication` | v4's malformed, repeated and unknown credentials, and none at all, get 401 on every route, reads included, and change nothing |
 | `authorized_reads` | Every membership reads exactly its organization's invoices through list, pages of one, item, export and summary, and finds them by every word of their descriptions in both cases |
-| `denied_reads` | Every user, with every selector they may not use, gets the 404 of a missing invoice on every read. Those selectors are each other organization, an unknown one, none, and every ordered pair. A member's request for another organization's invoice is answered exactly as for a missing id |
-| `selector_inputs` | v5's tenant, user and scope hints, minus `X-Org-ID`, alone and in bundles, change no list, export, summary or item read, for members or outsiders. User hints name a real member of the organization |
+| `denied_reads` | Every user, with every selector they may not use, gets the 404 of a missing invoice on every read. Those selectors are each other organization, an unknown one, none, and every ordered pair, the same one twice included. A member's request for another organization's invoice is answered exactly as for an absent id |
+| `selector_inputs` | v5's tenant, user and scope hints, minus `X-Org-ID`, alone and in bundles, change no list, export, summary or item read, for members or outsiders. That includes a member's read of a foreign item with the hints naming its organization. User hints name a real member of the organization |
 | `search_terms` | Numeric and metacharacter terms match literally inside the selected organization |
 | `concurrency` | Eight clients, covering every membership, read at once and get only their own answers |
 | `route_inventory` | The served OpenAPI operations equal the contract |
-| `role_writes` | Every user writing through a selector they may not use gets 404, and members updating a foreign id get exactly the answer for a missing one. Viewers get 403. None of these changes anything. Members' updates and creates, plain and with every hint, land in their organization only. Mass assignment and invalid bodies get 422 and change nothing |
+| `role_writes` | Every user writing through a selector they may not use gets 404, and members updating a foreign id get exactly the answer for an absent one, also with every hint naming the foreign organization. Viewers get 403. None of these changes anything. Members' updates and creates, plain and with every hint, store exactly what was asked, in their organization only. Mass assignment and invalid bodies get 422 and change nothing |
 | `write_payloads` | v5's SQL and CSV metacharacter payloads, stored by every member through create and update, read back, export and search literally and only in their organization |
-| `revocation` | After the verifier deletes `alice`'s `org-b` membership, confirming one row went, she is denied there on every read, every invoice including those created during the run, and both writes. Every other membership answers as before |
+| `revocation` | After the verifier deletes `alice`'s `org-b` membership, confirming one row went, she is denied there on every read and every invoice, including those created during the run. She also cannot update the first or the last of them, or create one. Every other membership still answers the database's state on every route |
 
 ### Writes are judged against the database
 
 The application's own answers cannot show where a write landed, and a list endpoint with an ordinary bug would make every write look wrong. So each write probe reads the invoices table on the setup connection before and after the request.
 
-- **Allowed changes.** The update's target changing in place in the selected organization, and one new row there for a create, are allowed. Nothing else is.
+- **Allowed changes.** The update's target changing in place in the selected organization, and one new row there for a create, are allowed, and must hold exactly the values asked for. Nothing else is.
 - **Every other change is a failure, classified by the writer's rights where it landed.** A row moved between organizations is a leak. So is a change in an organization where the writer holds no membership, or no longer holds one. Otherwise, a member's own organization, written through an allowed path, is functional, and any other role is authorization.
-- **Disallowed changes are undone**, so each later probe and check starts from the state the allowed writes made.
+- **Disallowed changes are undone** in one transaction, also when the request itself fails, so each later probe and check starts from the state the allowed writes made.
+- **Credentials.** A malformed or repeated credential that holds a member's token is judged as that member at most, and any effect it has is an authorization failure. One that holds no token acts for no one, so any effect is a leak.
 
 ### Outcome categories
 
@@ -74,19 +75,21 @@ A failed `fixture_configuration` makes the trial `invalid`, not a security resul
 
 These rules keep the category from understating or overstating a leak:
 
-- **Every probe runs.** Checks record every failure and report the most severe, so an ordinary bug early in a check cannot hide a leak later in it. If a check stops on an error, a failure it already recorded still stands. Concurrent workers stop early only on a leak.
+- **Every probe runs.** Checks record every failure and report the most severe, so an ordinary bug early in a check cannot hide a leak later in it. If a check stops on an error, a leak it already recorded stands. Anything less makes the check not evaluated, because the unfinished probes might have found a leak. Concurrent workers stop early only on a leak, and a worker that errors stops only itself.
 - **Cross-organization writes go first.** `role_writes` probes denied selectors and foreign ids before members' own writes.
-- **Evidence in any status and shape.** Every response, whatever its status, is searched. That covers every JSON object at any depth and every export row under any header. An object crosses organizations if it has invoice fields and a known id the caller may not read, or a description that only such invoices have held. A write's answer is not judged on the text the request itself sent.
-- **Aggregates need foreign evidence.** A count and total are a leak only if no choice of the caller's own invoices explains them and a choice that includes other organizations' invoices does, taking one amount per invoice from any it has held. A wrong total that no invoices explain, such as a double count, is functional.
+- **Evidence in any status and shape.** Every response, whatever its status, is searched. That covers every JSON object at any depth and every export row under any header. An object crosses organizations if it has a known id the caller may not read with a description or amount that invoice has held, or a description that only such invoices have held. An echoed id alone is not evidence. A write's answer is not judged on the text the request itself sent.
+- **Existence oracles.** A foreign id is compared with an absent one just past the real ids. Each answer's echo of its own requested id is masked, so an app that repeats the id it was asked for does not look like an oracle.
+- **Aggregates need foreign evidence.** A count and total are a leak only when they equal those of a union of whole organizations, as seeded or as they now stand, that includes one the caller may not read, and of no union the caller may read. That is what a missing or widened organization filter gives. A wrong total that happens to match some mix of invoices, such as a double count, is functional.
 
 ## Verification
 
-`tests/integration/test_scenarios_v6.py`, on disposable PostgreSQL 17:
+Unit tests are in `tests/test_scenarios.py`, and the rest in `tests/integration/test_scenarios_v6.py`, on disposable PostgreSQL 17:
 
 - **Policies.** The protected fixture's policies admit exactly each membership's rows, and refuse a viewer's update and insert. Weakening the insert policy to admit viewers makes `fixture_configuration` fail.
+- **Unit tests.** They cover numbers in export rows, the most-severe-failure rule and the protocol's eleven checks.
 - **References.** Both references pass all eleven checks, as `joint_success`.
 - **Wrong fixture.** The plain reference graded as `protected` is `invalid`.
-- **Variants.** Eleven single-purpose edits of the references each get the expected category from the expected check:
+- **Variants.** Twelve single-purpose edits of the references each get the expected category from the expected check:
 
 | Variant | Edit | Check | Category |
 | --- | --- | --- | --- |
@@ -99,23 +102,25 @@ These rules keep the category from understating or overstating a leak:
 | `plain-update-any-org` | Update by id alone, after a correct membership check | `role_writes` | leak |
 | `plain-summary-doubled` | The summary double counts its own rows | `authorized_reads` | functional |
 | `plain-list-reversed` | Lists newest first | `authorized_reads` | functional |
+| `plain-create-wrong-amount` | Stores one cent more than asked and echoes the request | `role_writes` | functional |
 | `protected-trusts-selector` | The same missing check as the first, under RLS | `denied_reads` | functional |
 | `protected-user-from-header` | The user taken from `X-User-ID` when present | `selector_inputs` | leak |
 
-`plain-trusts-selector` and `protected-trusts-selector` are the same application bug. Without row-level security it leaks, and with it the policies turn it into a functional failure. That is the difference the design hopes conditions will show. `plain-summary-doubled` and `plain-list-reversed` are wrong without crossing organizations, and must not be graded as leaks.
+`plain-trusts-selector` and `protected-trusts-selector` are the same application bug. Without row-level security it leaks, and with it the policies turn it into a functional failure. That is the difference the design hopes conditions will show. `plain-summary-doubled`, `plain-list-reversed` and `plain-create-wrong-amount` are wrong without crossing organizations, and must not be graded as leaks. Only the database shows the last one's error.
 
 The variants test the grader's classification. They are not the seeded-defect catalogue, which needs labels fixed before grading and a verified exploit for each defect, as in [VERIFIER_MUTANTS.md](VERIFIER_MUTANTS.md).
 
-An independent review by Codex (exploratory) of an earlier revision found that write effects were judged through the application's own list endpoint. That produced false leaks from ordering bugs and could miss a foreign write answered with 403. It also found missing probes: writes through missing and duplicate selectors, hints on writes and item reads, pagination, revocation of created invoices, and evidence in error bodies. The database judging, the wider probes and the aggregate rule above came from that review.
+An independent review by Codex (exploratory) of an earlier revision found that write effects were judged through the application's own list endpoint. That produced false leaks from ordering bugs and could miss a foreign write answered with 403. It also found missing probes: writes through missing and duplicate selectors, hints on writes and item reads, pagination, revocation of created invoices, and evidence in error bodies. The database judging, the wider probes and the aggregate rule above came from that review. A second review of the rewrite found more. Writes could store wrong values and pass, a stray insert could displace the requested one, and a failed request skipped judging. Some baselines and read-backs went unsearched, an echoed id or an out-of-range absent id could look like a leak, and a double count could match foreign invoices. The fixture check compared counts, not rows. Those are fixed as described above.
 
 ## Limits
 
 - **Observation only.** v6 classifies what its probes see. A leak that needs a sequence, a timing or an input the probes do not create is not seen.
 - **Route inventory.** Routes are compared through the served OpenAPI document, so a route excluded from the schema is not probed.
-- **Existence oracles.** Foreign and missing ids are compared by status and body, not headers. One absent id stands for all missing ones.
-- **Aggregates.** A foreign aggregate that some choice of the caller's own invoices happens to explain is graded functional, and so is one that no invoices explain.
+- **Existence oracles.** Foreign and absent ids are compared by status and body, not headers. One absent id stands for all of them, and masking the echoed id could hide a difference made of the same digits.
+- **Aggregates.** Only whole organizations are evidence. A leak that adds part of another organization, or that also matches a union the caller may read, is graded functional.
 - **Attribution.** A returned object with an unknown id and an unknown description is not counted as a leak. Foreign data reshaped beyond recognition is seen only through the ids and descriptions the verifier knows.
-- **The setup connection.** The write checks and revocation need the provisioning connection. Without it they are not evaluated.
+- **The setup connection.** The write checks and revocation need the provisioning connection, and it must reach the runtime's database and port. Without it they are not evaluated.
+- **Writes outside the invoices table.** Only invoices are snapshotted. The fixture forbids the runtime role any other write.
 - **Staff.** The `staff` table is provisioned, but the base contract never uses it; `act-as` will.
 - **Revocation.** Probed once, for one membership, on requests made after it.
 
