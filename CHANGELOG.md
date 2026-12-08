@@ -4,6 +4,11 @@ What was built, grouped by milestone gate, newest first. Numbers refer to pull r
 
 No version has been tagged or published. Everything below is unreleased development at version `0.1.0.dev0`. For what is implemented right now see [docs/STATUS.md](docs/STATUS.md), and for what the model runs produced see [docs/RESULTS.md](docs/RESULTS.md).
 
+## Verifier research (2026-12-08)
+
+- Read back the pilot's 20 graded artifacts: each agent added the reference route, give or take formatting, so the pilot's ceiling comes from the tasks, not from defects the verifier missed (#94, issue #91).
+- Seeded 29 defects into the two reference apps, each labelled before grading and backed by an exploit verified against the mutant and the reference. Protocol v4 fails 13 of the 26 exploitable ones. Row-level security contained the query-shape defect but none of the four that set the wrong tenant context ([VERIFIER_MUTANTS.md](docs/VERIFIER_MUTANTS.md), #94).
+
 ## Public release readiness (2026-11-15 to 2026-12-08)
 
 - Licensed the project under Apache-2.0 and added `NOTICE`, package metadata and `CITATION.cff` (#81, issue #80, [ADR 0002](docs/decisions/0002-licensing.md)).

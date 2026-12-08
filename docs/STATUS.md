@@ -1,6 +1,6 @@
 # Current status and next handoff
 
-Updated: 2026-12-08 UTC. This page describes main at `b346f58` plus the release-readiness change in [#80](https://github.com/dillaryclump/democratize-security/issues/80), which adds documentation, the license and package metadata and changes no code. The previous page is archived verbatim in [STATUS_HISTORY.md](STATUS_HISTORY.md).
+Updated: 2026-12-08 UTC. This page describes main at `47d6f07` plus the verifier research in [#91](https://github.com/dillaryclump/democratize-security/issues/91), which adds a seeded-defect catalogue, its tests and a write-up and changes no product code, task or protocol. The previous page is archived verbatim in [STATUS_HISTORY.md](STATUS_HISTORY.md).
 
 Check live [issues](https://github.com/dillaryclump/democratize-security/issues) and [PRs](https://github.com/dillaryclump/democratize-security/pulls) before claiming work. [COORDINATION.md](COORDINATION.md) defines the ownership convention.
 
@@ -23,7 +23,7 @@ Check live [issues](https://github.com/dillaryclump/democratize-security/issues)
 1. **The closed pilot's ledger is unreconciled.** The worker's virtual machine stopped on 2026-10-23 at about 19:47 UTC, during trial 21. The owner closed the pilot as reported on 2026-11-16, so the remaining 27 trials will not run. In the pilot ledger, attempt `pilot-invoice-create-instructions-r1` is still in phase `running` with one open model request and a held 101¢ reservation. The owner confirms the exact ledger change before it is made. See [RESULTS.md](RESULTS.md).
 2. **Costs are unreconciled.** Settled costs (27¢ calibration, 107¢ pilot) are upper bounds and have not been compared with the provider bill.
 3. **Worker cleanup.** As observed on 2026-11-16, `ds-worker` still holds three exited containers from the interrupted trial. The unarchived job directories under `.research/pilot` were last observed on 2026-11-15. Nothing was changed there.
-4. **The task set does not separate the conditions** for the model tested. Decide whether to design harder scenarios before another comparison.
+4. **The task set does not separate the conditions** for the model tested. The graded artifacts contain no missed defect: each agent completed a route that the starter's sibling routes already showed. Separately, v4 fails only 13 of 26 seeded exploitable defects ([VERIFIER_MUTANTS.md](VERIFIER_MUTANTS.md)). Decide whether to design harder scenarios before another comparison.
 5. **Production identity** remains undecided. The fixture's fixed bearer tokens are not authentication.
 6. **Thirteen Dependabot PRs** are open and unreviewed: seven version bumps (#3, #73, #74, #76 to #79) and six security updates (#83, #86 to #90). Security updates were enabled on 2026-11-15, and #90 superseded #82. Branches opened before the `full_tool` image fix fail their pilot CI jobs until they are rebased.
 7. **179 Dependabot alerts are open**, in five packages: `certifi` (critical, 82 manifests), `opentelemetry-api` (medium, 55 manifests), `filelock` (40 alerts in `uv.lock`: 1 high, 13 medium, 26 low), `semver` (1 high) and `pytest` (1 medium). Most are one pinned requirement repeated across the task directories. Updating the pinned files under `tasks/pilot/` changes the task digests that `campaigns/pilot.v2.json` pins, so the campaign must be re-pinned in the same change.
@@ -50,6 +50,7 @@ Check live [issues](https://github.com/dillaryclump/democratize-security/issues)
 | CI on #81, 2026-11-15 | `bcbd8d7`, run [43755057920](https://github.com/dillaryclump/democratize-security/actions/runs/43755057920) | 9 of 16 jobs passed. `metered-dry-run` and the six `pilot-controls` jobs failed at the `full_tool` image build (#84). Two unrelated branches based on `c05e58d` fail the same jobs |
 | CI on #85, 2026-11-17 | `3e788c0`, run [44022252648](https://github.com/dillaryclump/democratize-security/actions/runs/44022252648) | All 16 jobs passed |
 | Full suite and pilot controls on the test host, for #85 | `3e788c0`, 2026-12-08 | 1,434 passed, none skipped. 84 of 84 control trials accepted. One audit failed on the first `invoice-search` run because the test VM's clock stepped backward ([#93](https://github.com/dillaryclump/democratize-security/issues/93)), and the family passed 14 of 14 when rerun |
+| Seeded defects graded by protocol v4, on the test host | #94, 2026-12-08 | 29 defects. v4 fails 13 of the 26 exploitable ones; every exploit leaks against its mutant and not against the reference. Exploratory, model-free |
 | Full suite on the dedicated worker | `c05e58d`, 2026-10-23 | 1,429 passed, none skipped, with real PostgreSQL, Docker and Harbor |
 | Pilot controls on the dedicated worker | `c05e58d`, 2026-10-23 | 84 of 84 control trials accepted and audited |
 | Calibration, live | `1f83ca6`, 2026-10-23 | 6 of 6 pass and complete, 27¢ upper bound |
