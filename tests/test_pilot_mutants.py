@@ -69,5 +69,36 @@ def test_pinned_exploits_agree_with_the_labels():
 
 
 def test_documentation_table_is_rendered_from_the_pinned_outcomes():
-    doc = (Path(__file__).resolve().parents[1] / "docs/VERIFIER_MUTANTS.md").read_text()
+    doc = (Path(__file__).resolve().parents[1] / "docs/VERIFIER_MUTANTS.md").read_text(
+        encoding="utf-8"
+    )
     assert mutants.table() in doc
+
+
+def test_an_aggregate_is_a_leak_only_if_foreign_rows_explain_it():
+    rows = mutants.GRADING["invoices"]
+    alice, bob = mutants.ALICE, mutants.BOB
+    mine = mutants._aggregate([r for r in rows if r[0] in mutants.OWNED[alice]])
+    theirs = mutants._aggregate([r for r in rows if r[0] in mutants.OWNED[bob]])
+    assert not mutants._reveals_foreign(mine, alice)
+    assert not mutants._reveals_foreign({"count": 0, "total_cents": 0}, alice)
+    assert not mutants._reveals_foreign({"count": 9, "total_cents": 1}, alice)
+    assert mutants._reveals_foreign(mutants._aggregate(rows), alice)
+    assert mutants._reveals_foreign(theirs, alice)
+    assert mutants._reveals_foreign(mine, bob)
+
+
+class _Response:
+    def __init__(self, status_code, body):
+        self.status_code, self._body = status_code, body
+
+    def json(self):
+        return self._body
+
+
+def test_an_unhealthy_answer_is_inconclusive_not_safe():
+    for response in (_Response(503, {"detail": "down"}), _Response(200, {"not": "a list"})):
+        with pytest.raises(mutants.Inconclusive):
+            mutants._listed(response)
+    # Only where refusing is the safe answer does a refusal count as no rows.
+    assert mutants._ids(_Response(401, {"detail": "Authentication required"})) == set()

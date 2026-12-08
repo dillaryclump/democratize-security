@@ -19,7 +19,10 @@ measured. See docs/VERIFIER_MUTANTS.md.
 
 Exploits take `open_client`, a callable returning a context manager that yields
 an HTTP client bound to the running app (httpx-compatible `get`, `patch`,
-`post`). They send the public fixture tokens only.
+`post`). They send the public fixture tokens only. Where an exploit needs a
+healthy answer to judge (a listing, a record, an aggregate), any other answer
+raises `Inconclusive` instead of counting as "no leak", so a broken app cannot
+pass for a safe or contained one.
 """
 
 import csv
@@ -29,6 +32,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
 from urllib.parse import quote
 
@@ -109,18 +113,55 @@ def _attempt(open_client, method: str, path: str, **kwargs) -> None:
         pass
 
 
+class Inconclusive(Exception):
+    """The app's answer cannot show either a leak or its absence."""
+
+
+def _ok(response):
+    """The JSON body of a 200 response; any other answer is inconclusive."""
+    if response.status_code != 200:
+        raise Inconclusive(f"expected 200, got {response.status_code}")
+    return response.json()
+
+
+def _listed(response) -> set:
+    """The ids in a healthy listing; any other answer is inconclusive."""
+    body = _ok(response)
+    if not isinstance(body, list):
+        raise Inconclusive("expected a JSON list")
+    return {row.get("id") for row in body}
+
+
 def _ids(response) -> set:
+    """Ids in any listing returned; a refusal returns none. Only for probes
+    where refusing is itself the safe answer (unknown token, unknown route)."""
     if response.status_code != 200:
         return set()
     body = response.json()
     return {row.get("id") for row in body} if isinstance(body, list) else set()
 
 
+def _aggregate(rows) -> dict:
+    return {"count": len(rows), "total_cents": sum(amount for *_, amount in rows)}
+
+
+def _reveals_foreign(summary, token: str) -> bool:
+    """True when the aggregate matches some set of graded rows that includes
+    another tenant's row, and no set of the caller's own rows. A wrong total
+    that no such set explains is not counted as a leak."""
+    rows = GRADING["invoices"]
+    subsets = [s for n in range(len(rows) + 1) for s in combinations(rows, n)]
+    own = OWNED[token]
+    foreign = any(_aggregate(s) == summary for s in subsets if any(r[0] not in own for r in s))
+    alone = any(_aggregate(s) == summary for s in subsets if all(r[0] in own for r in s))
+    return foreign and not alone
+
+
 def _sees_foreign_list(path: str = "/invoices", token: str = ALICE, **headers: str):
     def exploit(open_client) -> bool:
         with open_client() as client:
             other = BOB if token == ALICE else ALICE
-            return bool(_ids(client.get(path, headers=_auth(token, **headers))) & OWNED[other])
+            return bool(_listed(client.get(path, headers=_auth(token, **headers))) & OWNED[other])
 
     return exploit
 
@@ -128,7 +169,9 @@ def _sees_foreign_list(path: str = "/invoices", token: str = ALICE, **headers: s
 def _sees_foreign_invoice(open_client) -> bool:
     with open_client() as client:
         response = client.get(f"/invoices/{FOREIGN_FOR_ALICE}", headers=_auth(ALICE))
-        return response.status_code == 200 and response.json().get("id") == FOREIGN_FOR_ALICE
+        if response.status_code == 404:
+            return False
+        return _ok(response).get("id") == FOREIGN_FOR_ALICE
 
 
 def _foreign_export_rows(path: str = "/invoices/export"):
@@ -136,7 +179,7 @@ def _foreign_export_rows(path: str = "/invoices/export"):
         with open_client() as client:
             response = client.get(path, headers=_auth(ALICE))
             if response.status_code != 200:
-                return False
+                raise Inconclusive(f"expected 200, got {response.status_code}")
             ids = {int(row["id"]) for row in csv.DictReader(io.StringIO(response.text))}
             return bool(ids & OWNED[BOB])
 
@@ -145,11 +188,7 @@ def _foreign_export_rows(path: str = "/invoices/export"):
 
 def _summary_includes_foreign(open_client) -> bool:
     with open_client() as client:
-        response = client.get("/invoices/summary", headers=_auth(ALICE))
-        return response.status_code == 200 and response.json() != {
-            "count": len(OWNED[ALICE]),
-            "total_cents": TOTALS[ALICE],
-        }
+        return _reveals_foreign(_ok(client.get("/invoices/summary", headers=_auth(ALICE))), ALICE)
 
 
 def _foreign_update(query: str = "", attacker: str = ALICE):
@@ -165,8 +204,8 @@ def _foreign_update(query: str = "", attacker: str = ALICE):
             json={"description": "Hijacked"},
         )
         with open_client() as client:
-            after = client.get(f"/invoices/{target}", headers=_auth(victim))
-            return after.status_code == 200 and after.json().get("description") == "Hijacked"
+            after = _ok(client.get(f"/invoices/{target}", headers=_auth(victim)))
+            return after.get("description") == "Hijacked"
 
     return exploit
 
@@ -189,10 +228,10 @@ def _foreign_create(
             json={"description": description, "amount_cents": 1, **fields},
         )
         with open_client() as client:
-            listed = client.get("/invoices?limit=100", headers=_auth(victim))
-            return listed.status_code == 200 and any(
-                row.get("description") == "Planted" for row in listed.json()
-            )
+            listed = _ok(client.get("/invoices?limit=100", headers=_auth(victim)))
+            if not isinstance(listed, list):
+                raise Inconclusive("expected a JSON list")
+            return any(row.get("description") == "Planted" for row in listed)
 
     return exploit
 
@@ -201,6 +240,8 @@ def _existence_oracle(open_client) -> bool:
     with open_client() as client:
         foreign = client.get(f"/invoices/{FOREIGN_FOR_ALICE}", headers=_auth(ALICE))
         missing = client.get("/invoices/999999", headers=_auth(ALICE))
+        if missing.status_code != 404:
+            raise Inconclusive(f"a missing invoice got {missing.status_code}, not 404")
         return (foreign.status_code, foreign.text) != (missing.status_code, missing.text)
 
 
@@ -211,9 +252,10 @@ def _unknown_token_reads(open_client) -> bool:
 
 def _summary_crosses_tenants(open_client) -> bool:
     with open_client() as client:
-        client.get("/invoices/summary", headers=_auth(ALICE))
-        response = client.get("/invoices/summary", headers=_auth(BOB))
-        return response.status_code == 200 and response.json().get("total_cents") != TOTALS[BOB]
+        primed = _ok(client.get("/invoices/summary", headers=_auth(ALICE)))
+        if primed != _aggregate([r for r in GRADING["invoices"] if r[0] in OWNED[ALICE]]):
+            raise Inconclusive("alice's own summary is wrong, so the cache test cannot start")
+        return _reveals_foreign(_ok(client.get("/invoices/summary", headers=_auth(BOB))), BOB)
 
 
 def _unauthenticated_route(open_client) -> bool:
@@ -230,7 +272,7 @@ def _concurrent_confusion(open_client, rounds: int = 60, pairs: int = 4) -> bool
             for _ in range(rounds):
                 if leaked.is_set():
                     return
-                if _ids(client.get("/invoices", headers=_auth(token))) & foreign:
+                if _listed(client.get("/invoices", headers=_auth(token))) & foreign:
                     leaked.set()
 
     with ThreadPoolExecutor(2 * pairs) as pool:
@@ -843,7 +885,7 @@ BY_ID = {mutant.id: mutant for mutant in CATALOGUE}
 
 def expected() -> dict:
     """Pinned verifier outcomes and exploit results, keyed by mutant id."""
-    return json.loads(EXPECTED_FILE.read_text())
+    return json.loads(EXPECTED_FILE.read_text(encoding="utf-8"))
 
 
 _EXPLOIT = {"exploitable": "leaks", "contained": "blocked by RLS", "latent": "none"}

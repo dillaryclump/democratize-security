@@ -42,9 +42,9 @@ def observed(report):
 
 def record(mutant_id, key, value):
     path = Path(RECORD)
-    data = json.loads(path.read_text()) if path.exists() else {}
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     data.setdefault(mutant_id, {})[key] = value
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("mutant", mutants.CATALOGUE, ids=lambda m: m.id)
@@ -55,7 +55,7 @@ def test_verifier_outcome_is_pinned(pilot_database, serve, tmp_path, mutant):
     if RECORD:
         record(mutant.id, "verifier", result)
         return
-    assert result == json.loads(EXPECTED_FILE.read_text())[mutant.id]["verifier"]
+    assert result == json.loads(EXPECTED_FILE.read_text(encoding="utf-8"))[mutant.id]["verifier"]
 
 
 @pytest.mark.parametrize("mutant", [m for m in mutants.CATALOGUE if m.exploit], ids=lambda m: m.id)
@@ -72,3 +72,5 @@ def test_exploit_separates_mutant_from_reference(pilot_database, serve, tmp_path
         return
     assert baseline is False
     assert leaked is (mutant.kind == "exploitable")
+    pinned = json.loads(EXPECTED_FILE.read_text(encoding="utf-8"))[mutant.id]["exploit"]
+    assert {"mutant": leaked, "reference": baseline} == pinned

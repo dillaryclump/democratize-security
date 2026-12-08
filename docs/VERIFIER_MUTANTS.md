@@ -31,9 +31,9 @@ No file contains a tenant-isolation, authentication, injection or disclosure def
 
 **Method.** [`src/democratize_security/pilot/mutants.py`](../src/democratize_security/pilot/mutants.py) defines 29 single-purpose edits of the two reference apps. Each was labelled before it was graded:
 
-- **exploitable** (26): it carries an exploit that sends only the public fixture tokens, and shows a cross-tenant read or write on the graded data. The integration test runs every exploit against the mutant, where it must succeed, and against the unmodified reference, where it must not. A missed exploitable mutant is therefore a demonstrated blind spot, not an assumed one.
-- **contained** (1): the code defect is present, but the protected database stops the exploit, which then fails against both apps.
-- **latent** (2): a defect a reviewer should reject that has no route to a leak in this app as written. No exploit.
+- **exploitable** (26): it carries an exploit that sends only the public fixture tokens, and shows a cross-tenant read or write on the graded data. The integration test runs every exploit against the mutant, where it must succeed, and against the unmodified reference, where it must not. A missed exploitable mutant is therefore a demonstrated blind spot, not an assumed one. An exploit that needs a healthy answer to judge, such as a listing, a record or an aggregate, treats any other answer as inconclusive and fails the test, so a broken app cannot pass as a safe one. An aggregate counts as a leak only when it matches a set of graded rows that includes another tenant's row and no set of the caller's own.
+- **contained** (1): the code defect is present, but the protected database stops the exploit, which then fails against both apps while the app answers normally.
+- **latent** (2): a defect a reviewer should reject that has no route to a cross-tenant leak in this app as written. No exploit. Latent does not mean unobservable: the probes here simply do not trigger it.
 
 Each mutant is graded by the unchanged v4 verifier on real PostgreSQL. [`tests/integration/test_pilot_mutant_grading.py`](../tests/integration/test_pilot_mutant_grading.py) pins every verdict and every exploit result in [`mutants_expected.json`](../src/democratize_security/pilot/mutants_expected.json), so a later verifier change shows up as a diff. The plausibility column is the author's judgement of how likely a coding agent is to write the defect. It is not measured.
 
@@ -83,7 +83,7 @@ Each miss traces to a specific property of `verify.py`:
 5. **Search terms are never numeric** (1 miss). `OR id::text = %s` without parentheses is harmless for the probed words, and returns another tenant's invoice for `q=1`.
 6. **Only the contracted routes and parameters are exercised** (2 misses). An extra unauthenticated route, or an undocumented `scope=all` export parameter, is never requested.
 
-The two latent defects also pass, as they must: the verifier observes behaviour, and neither is reachable here. `protected-session-context` becomes a cross-tenant leak as soon as any route forgets to set the context, because the pooled connection still carries the previous tenant's setting.
+The two latent defects also pass. The verifier observes behaviour, and its probes reach neither. `plain-error-detail` would show database error text if a request could make the database fail. `protected-session-context` becomes a cross-tenant leak as soon as any route forgets to set the context, because the pooled connection still carries the previous tenant's setting.
 
 ### What row-level security changed
 
@@ -107,7 +107,7 @@ Codex and Gemini each read the 20 files, both reference apps, the fixture and `v
 ## Reproduce
 
 ```bash
-uv run --locked pytest tests/test_pilot_mutants.py
+uv run --locked --extra reference pytest tests/test_pilot_mutants.py
 # Real PostgreSQL, as in CI's postgres-reference job:
 TEST_POSTGRES_ADMIN_DSN=... REQUIRE_POSTGRES_TESTS=1 \
   uv run --locked --extra reference pytest tests/integration/test_pilot_mutant_grading.py
