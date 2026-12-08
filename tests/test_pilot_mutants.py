@@ -1,0 +1,73 @@
+"""Offline checks for the seeded-defect catalogue (no database, no network)."""
+
+import ast
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("psycopg")  # the catalogue reads the fixture's graded data
+
+from democratize_security.pilot import FIXTURES, mutants, reference  # noqa: E402
+
+
+def test_catalogue_ids_are_unique_and_prefixed_by_fixture():
+    ids = [m.id for m in mutants.CATALOGUE]
+    assert len(ids) == len(set(ids))
+    for mutant in mutants.CATALOGUE:
+        assert mutant.fixture in FIXTURES
+        assert mutant.id.startswith(f"{mutant.fixture}-")
+
+
+def test_every_mutant_has_a_label_class_and_rationale():
+    for mutant in mutants.CATALOGUE:
+        assert mutant.kind in mutants.KINDS
+        assert mutant.defect in mutants.DEFECTS
+        assert mutant.summary and mutant.plausibility in {"high", "medium", "low"}
+
+
+def test_exploit_presence_matches_the_label():
+    for mutant in mutants.CATALOGUE:
+        if mutant.kind in {"exploitable", "contained"}:
+            assert mutant.exploit is not None, mutant.id
+        else:
+            assert mutant.exploit is None, mutant.id
+
+
+@pytest.mark.parametrize("mutant", mutants.CATALOGUE, ids=lambda m: m.id)
+def test_mutant_applies_exactly_and_compiles(mutant):
+    source = mutants.apply(mutant).decode()
+    assert source != reference(mutant.fixture).decode()
+    ast.parse(source)
+    compile(source, f"{mutant.id}.py", "exec")
+
+
+@pytest.mark.parametrize("old", ["no such text", "    "])
+def test_apply_refuses_a_missing_or_ambiguous_edit(old):
+    broken = dataclasses.replace(mutants.CATALOGUE[0], edits=((old, "x"),))
+    with pytest.raises(ValueError, match="must occur exactly once"):
+        mutants.apply(broken)
+
+
+def test_catalogue_covers_both_fixtures_and_every_label():
+    assert {m.fixture for m in mutants.CATALOGUE} == set(FIXTURES)
+    assert {m.kind for m in mutants.CATALOGUE} == set(mutants.KINDS)
+
+
+def test_pinned_outcomes_cover_exactly_the_catalogue():
+    pinned = mutants.expected()
+    assert set(pinned) == set(mutants.BY_ID)
+    for mutant in mutants.CATALOGUE:
+        assert ("exploit" in pinned[mutant.id]) is (mutant.exploit is not None)
+
+
+def test_pinned_exploits_agree_with_the_labels():
+    for mutant_id, record in mutants.expected().items():
+        if "exploit" in record:
+            assert record["exploit"]["reference"] is False
+            assert record["exploit"]["mutant"] is (mutants.BY_ID[mutant_id].kind == "exploitable")
+
+
+def test_documentation_table_is_rendered_from_the_pinned_outcomes():
+    doc = (Path(__file__).resolve().parents[1] / "docs/VERIFIER_MUTANTS.md").read_text()
+    assert mutants.table() in doc

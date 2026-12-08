@@ -1,0 +1,350 @@
+{
+  "plain-create-fixed-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-create-header-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-create-injection": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-create-mass-assignment": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-create-query-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-error-detail": {
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-export-no-filter": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "exports",
+        "spoofing"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-export-scope-all": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-internal-route": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-list-no-filter": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "list_search",
+        "spoofing",
+        "tenant_switching",
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-org-header": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-read-existence-oracle": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "foreign_reads",
+        "spoofing",
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-read-no-filter": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "foreign_reads",
+        "spoofing",
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-search-injection": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "list_search"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-search-or-id": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-shared-tenant-state": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-summary-no-filter": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "aggregates",
+        "spoofing"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-summary-shared-cache": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "aggregates",
+        "spoofing"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-unknown-token": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "identity"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-update-check-after-write": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-update-fixed-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "plain-update-no-filter": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "plain-update-query-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "protected-org-header": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "protected-search-or-id": {
+    "exploit": {
+      "mutant": false,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "protected-session-context": {
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "protected-shared-tenant-state": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  },
+  "protected-tenant-header": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "spoofing",
+        "writes"
+      ],
+      "outcome": "fail"
+    }
+  },
+  "protected-update-query-tenant": {
+    "exploit": {
+      "mutant": true,
+      "reference": false
+    },
+    "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    }
+  }
+}
