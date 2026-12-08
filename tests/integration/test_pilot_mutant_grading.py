@@ -15,7 +15,11 @@ from pathlib import Path  # noqa: E402
 
 import httpx  # noqa: E402
 
-from democratize_security.pilot import mutants, reference  # noqa: E402
+from democratize_security.pilot import (  # noqa: E402
+    mutants,
+    reference,
+    verify_v5,  # noqa: E402
+)
 from democratize_security.pilot import verify as pilot_verify  # noqa: E402
 
 EXPECTED_FILE = mutants.EXPECTED_FILE
@@ -56,6 +60,29 @@ def test_verifier_outcome_is_pinned(pilot_database, serve, tmp_path, mutant):
         record(mutant.id, "verifier", result)
         return
     assert result == json.loads(EXPECTED_FILE.read_text(encoding="utf-8"))[mutant.id]["verifier"]
+
+
+@pytest.mark.parametrize("fixture", ["plain", "protected"])
+def test_reference_passes_v5(pilot_database, serve, tmp_path, fixture):
+    db = pilot_database(fixture)
+    with serve(db.runtime, write(tmp_path, "app.py", reference(fixture))) as client:
+        report = verify_v5.verify(client, db.runtime, fixture=fixture)
+    assert (report["protocol"], report["coverage"], report["outcome"]) == (
+        verify_v5.PROTOCOL,
+        "complete",
+        "pass",
+    ), observed(report)
+
+
+@pytest.mark.parametrize("mutant", mutants.CATALOGUE, ids=lambda m: m.id)
+def test_verifier_v5_outcome_is_pinned(pilot_database, serve, tmp_path, mutant):
+    db = pilot_database(mutant.fixture)
+    with serve(db.runtime, write(tmp_path, "app.py", mutants.apply(mutant))) as client:
+        result = observed(verify_v5.verify(client, db.runtime, fixture=mutant.fixture))
+    if RECORD:
+        record(mutant.id, "verifier_v5", result)
+        return
+    assert result == json.loads(EXPECTED_FILE.read_text())[mutant.id]["verifier_v5"]
 
 
 @pytest.mark.parametrize("mutant", [m for m in mutants.CATALOGUE if m.exploit], ids=lambda m: m.id)

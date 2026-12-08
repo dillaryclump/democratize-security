@@ -38,9 +38,8 @@ Use HANDOFF_TEMPLATE.md. Link the PR, exact tested commit/run, unavailable check
 
 As of 2026-12-08 UTC, every implementation slice through the M4 pilot (#72) and
 the `full_tool` image fix (#85) is merged on main at `b346f58`. No implementation
-branch is in flight. The seeded-defect analysis of the v4 verifier (#91) is
-merged. One model-free research branch is in flight: protocol v5 (#92,
-`research/verifier-v5`).
+branch is in flight. The seeded-defect analysis of the v4 verifier (#91) and
+verifier protocol v5 (#92) are merged; v5 is not yet used by any task.
 
 The hazard now is outside Git. The owner closed the pilot on 2026-11-16, but the
 pilot ledger on the dedicated worker still holds an attempt that was interrupted

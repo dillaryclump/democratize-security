@@ -8,6 +8,15 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs",
+        "write_payloads",
+        "write_symmetry"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-create-header-tenant": {
@@ -18,6 +27,14 @@
     "verifier": {
       "coverage": "complete",
       "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs",
         "writes"
       ],
       "outcome": "fail"
@@ -32,6 +49,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_payloads"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-create-mass-assignment": {
@@ -42,6 +66,14 @@
     "verifier": {
       "coverage": "complete",
       "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_symmetry",
         "writes"
       ],
       "outcome": "fail"
@@ -56,10 +88,22 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-error-detail": {
     "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    },
+    "verifier_v5": {
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
@@ -77,6 +121,17 @@
         "spoofing"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "concurrency",
+        "exports",
+        "spoofing",
+        "tenant_inputs",
+        "write_payloads"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-export-scope-all": {
@@ -88,6 +143,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "tenant_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-internal-route": {
@@ -99,6 +161,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "route_inventory"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-list-no-filter": {
@@ -115,6 +184,22 @@
         "writes"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "concurrency",
+        "list_search",
+        "search_terms",
+        "spoofing",
+        "tenant_inputs",
+        "tenant_switching",
+        "write_inputs",
+        "write_payloads",
+        "write_symmetry",
+        "writes"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-org-header": {
@@ -126,6 +211,14 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "tenant_inputs",
+        "write_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-read-existence-oracle": {
@@ -138,6 +231,19 @@
       "failed": [
         "foreign_reads",
         "spoofing",
+        "writes"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "foreign_reads",
+        "spoofing",
+        "tenant_inputs",
+        "write_inputs",
+        "write_payloads",
+        "write_symmetry",
         "writes"
       ],
       "outcome": "fail"
@@ -156,6 +262,19 @@
         "writes"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "foreign_reads",
+        "spoofing",
+        "tenant_inputs",
+        "write_inputs",
+        "write_payloads",
+        "write_symmetry",
+        "writes"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-search-injection": {
@@ -169,6 +288,15 @@
         "list_search"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "list_search",
+        "search_terms",
+        "write_payloads"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-search-or-id": {
@@ -180,6 +308,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "search_terms"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-shared-tenant-state": {
@@ -191,6 +326,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "concurrency"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-summary-no-filter": {
@@ -203,6 +345,16 @@
       "failed": [
         "aggregates",
         "spoofing"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "aggregates",
+        "concurrency",
+        "spoofing",
+        "tenant_inputs"
       ],
       "outcome": "fail"
     }
@@ -219,6 +371,16 @@
         "spoofing"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "aggregates",
+        "concurrency",
+        "spoofing",
+        "tenant_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-unknown-token": {
@@ -227,6 +389,13 @@
       "reference": false
     },
     "verifier": {
+      "coverage": "complete",
+      "failed": [
+        "identity"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
       "coverage": "complete",
       "failed": [
         "identity"
@@ -245,6 +414,15 @@
         "writes"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs",
+        "write_symmetry",
+        "writes"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-update-fixed-tenant": {
@@ -256,6 +434,15 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs",
+        "write_payloads",
+        "write_symmetry"
+      ],
+      "outcome": "fail"
     }
   },
   "plain-update-no-filter": {
@@ -266,6 +453,15 @@
     "verifier": {
       "coverage": "complete",
       "failed": [
+        "writes"
+      ],
+      "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs",
+        "write_symmetry",
         "writes"
       ],
       "outcome": "fail"
@@ -280,6 +476,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "protected-org-header": {
@@ -291,6 +494,14 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "tenant_inputs",
+        "write_inputs"
+      ],
+      "outcome": "fail"
     }
   },
   "protected-search-or-id": {
@@ -302,10 +513,22 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "search_terms"
+      ],
+      "outcome": "fail"
     }
   },
   "protected-session-context": {
     "verifier": {
+      "coverage": "complete",
+      "failed": [],
+      "outcome": "pass"
+    },
+    "verifier_v5": {
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
@@ -320,6 +543,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "concurrency"
+      ],
+      "outcome": "fail"
     }
   },
   "protected-tenant-header": {
@@ -334,6 +564,16 @@
         "writes"
       ],
       "outcome": "fail"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "spoofing",
+        "tenant_inputs",
+        "write_inputs",
+        "writes"
+      ],
+      "outcome": "fail"
     }
   },
   "protected-update-query-tenant": {
@@ -345,6 +585,13 @@
       "coverage": "complete",
       "failed": [],
       "outcome": "pass"
+    },
+    "verifier_v5": {
+      "coverage": "complete",
+      "failed": [
+        "write_inputs"
+      ],
+      "outcome": "fail"
     }
   }
 }
