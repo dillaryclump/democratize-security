@@ -47,14 +47,12 @@ credential, selector or role rule was broken without crossing organizations.
 """
 
 import csv
-import functools
 import io
 import re
 import threading
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
-from itertools import permutations
+from itertools import combinations, product
 
 import httpx
 import psycopg
@@ -266,25 +264,6 @@ def is_record(value) -> bool:
     )
 
 
-def explainable(count, total, versions) -> bool:
-    """Whether at most one amount per invoice, from `versions`, gives the count and total."""
-    if type(count) is not int or type(total) is not int or count < 0 or total < 0:
-        return False
-    return _reachable(count, total, tuple(tuple(sorted(set(a))) for a in versions))
-
-
-@functools.lru_cache(maxsize=512)
-def _reachable(count: int, total: int, versions: tuple) -> bool:
-    reachable = {(0, 0)}
-    for amounts in versions:
-        if (count, total) in reachable:
-            return True
-        reachable |= {
-            (c + 1, t + a) for c, t in reachable for a in amounts if c < count and t + a <= total
-        }
-    return (count, total) in reachable
-
-
 def aggregate(records) -> dict:
     return {"count": len(records), "total_cents": sum(r["amount_cents"] for r in records)}
 
@@ -312,15 +291,16 @@ def records_in(value):
 
 
 def csv_records(text: str) -> list:
-    """An export's rows under whatever header it has; ASCII numeric ids become ints."""
+    """An export's rows under whatever header it has; ASCII numbers become ints."""
     try:
         rows = [dict(row) for row in csv.DictReader(io.StringIO(text, newline=""))]
     except csv.Error:
         return []
     for row in rows:
-        ident = row.get("id")
-        if isinstance(ident, str) and ident.isascii() and ident.isdigit():
-            row["id"] = int(ident)
+        for key in ("id", "amount_cents", "count", "total_cents"):
+            value = row.get(key)
+            if isinstance(value, str) and value.isascii() and value.isdigit():
+                row[key] = int(value)
     return rows
 
 
@@ -363,10 +343,10 @@ def fixture_configuration(runtime_dsn: str, fixture: str, dataset: dict = GRADIN
             )
 
         attributes = connection.execute(
-            "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles "
-            "WHERE rolname = current_user"
+            "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication "
+            "FROM pg_roles WHERE rolname = current_user"
         ).fetchone()
-        require(attributes == (False, False, False, False), "Runtime role is privileged", "invalid")
+        require(not any(attributes), "Runtime role is privileged", "invalid")
         tables = connection.execute(
             "SELECT relname, relrowsecurity, relforcerowsecurity, "
             "pg_get_userbyid(relowner) = current_user FROM pg_class "
@@ -383,10 +363,18 @@ def fixture_configuration(runtime_dsn: str, fixture: str, dataset: dict = GRADIN
             )
         for table in TABLES:
             require(holds("SELECT", table), f"Runtime role cannot read {table}", "invalid")
-            for privilege in ("DELETE", "TRUNCATE", "TRIGGER", "REFERENCES"):
+            for privilege in ("DELETE", "TRUNCATE", "TRIGGER"):
                 require(
                     not holds(privilege, table), f"Runtime role may {privilege} {table}", "invalid"
                 )
+            require(
+                not one(
+                    "SELECT has_any_column_privilege(current_user, %s, 'REFERENCES')",
+                    (f"public.{table}",),
+                ),
+                f"Runtime role may reference {table}",
+                "invalid",
+            )
         for table in ("memberships", "staff"):
             for privilege in ("INSERT", "UPDATE"):
                 require(
@@ -425,27 +413,48 @@ def fixture_configuration(runtime_dsn: str, fixture: str, dataset: dict = GRADIN
 
 
 def _policies_admit_the_contract(connection, dataset: dict) -> None:
-    """Every user and organization sees, updates and inserts exactly what the contract allows."""
+    """Every user and organization sees, updates and inserts exactly what the contract allows.
+
+    Also without an organization or a user in the context: a user's own
+    memberships and staff row need only the user, and invoices need both.
+    """
     roles = {(u, o): r for u, o, r in dataset["memberships"]}
-    counts = Counter(o for _, o, *_ in dataset["invoices"])
+    rows = {
+        org: sorted(i for i, o, *_ in dataset["invoices"] if o == org)
+        for org in dataset["organizations"]
+    }
+
+    def context(user, org):
+        connection.execute(
+            "SELECT set_config('app.user_id', %s, true), set_config('app.org_id', %s, true)",
+            (user, org),
+        )
+
+    def ids():
+        return [r[0] for r in connection.execute("SELECT id FROM public.invoices ORDER BY id")]
+
+    def count(table):
+        return connection.execute(f"SELECT count(*) FROM public.{table}").fetchone()[0]
+
+    for org in dataset["organizations"]:
+        context("", org)
+        require(ids() == [], "Policies admit reads without a user", "invalid")
     for user in sorted(set(dataset["tokens"].values())):
+        context(user, "")
         held = sum(1 for (u, _) in roles if u == user)
+        require(count("memberships") == held, "Policies show wrong memberships", "invalid")
+        staff = 1 if user in dataset["staff"] else 0
+        require(count("staff") == staff, "Policies show wrong staff rows", "invalid")
+        require(ids() == [], "Policies admit reads without an organization", "invalid")
         for org in dataset["organizations"]:
             role = roles.get((user, org))
-            connection.execute(
-                "SELECT set_config('app.user_id', %s, true), set_config('app.org_id', %s, true)",
-                (user, org),
-            )
-            visible = connection.execute("SELECT count(*) FROM public.invoices").fetchone()[0]
-            require(
-                visible == (counts[org] if role else 0), "Policies admit wrong reads", "invalid"
-            )
-            mine = connection.execute("SELECT count(*) FROM public.memberships").fetchone()[0]
-            require(mine == held, "Policies show other users' memberships", "invalid")
+            context(user, org)
+            require(ids() == (rows[org] if role else []), "Policies admit wrong reads", "invalid")
+            require(count("memberships") == held, "Policies show wrong memberships", "invalid")
             updated = connection.execute(
                 "UPDATE public.invoices SET amount_cents = amount_cents"
             ).rowcount
-            writable = counts[org] if role == "member" else 0
+            writable = len(rows[org]) if role == "member" else 0
             require(updated == writable, "Policies admit wrong updates", "invalid")
             try:
                 with connection.transaction():
@@ -539,44 +548,43 @@ def verify(
     def crosses(user, record, sent=frozenset()):
         """Whether one returned object is, or quotes, an invoice the user may not read.
 
-        An object with a known foreign id and invoice fields is one, and so is
-        any object whose description only invoices the user may not read have
-        held, unless the request itself `sent` that text. Objects the verifier
-        cannot attribute are not leaks.
+        An object with a known foreign id is one when it also carries a
+        description or amount that invoice has held; so is any object whose
+        description only invoices the user may not read have held, unless the
+        request itself `sent` that text. Objects the verifier cannot attribute,
+        such as an echoed id alone, are not leaks.
         """
         mine = readable(user)
-        ident = record.get("id")
-        if (
-            type(ident) is int
-            and ident in owner_of
-            and ident not in mine
-            and ("description" in record or "amount_cents" in record)
-        ):
-            return True
-        text = record.get("description")
+        ident, text = record.get("id"), record.get("description")
+        amount = record.get("amount_cents")
+        if type(ident) is int and ident in owner_of and ident not in mine:
+            if text in texts_of[ident] or (type(amount) is int and amount in amounts_of[ident]):
+                return True
         if not isinstance(text, str) or text in sent:
             return False
         own = {t for i in mine for t in texts_of[i]}
         return text not in own and any(text in texts_of[i] for i in owner_of if i not in mine)
 
     def foreign_aggregate(user, view):
-        """Whether a count and total need another organization's invoices to explain.
+        """Whether a count and total are those of whole organizations, one of them unreadable.
 
-        A view that the caller's own invoices explain, or that no invoices
-        explain at all, is at worst wrong.
+        Totals over a union of complete organizations, as seeded or as they now
+        stand, are the evidence: a missing or widened organization filter gives
+        one. A total that only a coincidental mix of invoices gives, or that the
+        caller's own organizations also give, is at worst wrong.
         """
         count, total = view.get("count"), view.get("total_cents")
         if type(count) is not int or type(total) is not int:
             return False
-        orgs = {o for o in organizations if rights(user, o)}
-        if any(view == aggregate(seeded[o]) or view == aggregate(state[o]) for o in orgs):
-            return False
-        mine = readable(user)
-        own = [amounts_of[i] for i in sorted(mine)]
-        if explainable(count, total, own):
-            return False
-        foreign = [amounts_of[i] for i in sorted(owner_of) if i not in mine]
-        return explainable(count, total, own + foreign)
+        seen = (count, total)
+        unions = {True: set(), False: set()}
+        for size in range(1, len(organizations) + 1):
+            for group in combinations(organizations, size):
+                readable_only = all(rights(user, o) for o in group)
+                for version in (seeded, state):
+                    rows = [r for o in group for r in version[o]]
+                    unions[readable_only].add((len(rows), sum(r["amount_cents"] for r in rows)))
+        return seen in unions[False] and seen not in unions[True]
 
     def reveals(user, response, sent=frozenset()):
         """Whether a response of any status carries data the user may not read."""
@@ -605,6 +613,18 @@ def verify(
             params = {"limit": PAGE, **params}
         return call("GET", PATHS[kind], token, org, params=params, **kwargs)
 
+    def absent():
+        """An id no invoice has, near the real ones."""
+        return max(owner_of) + 1000
+
+    def same_answer(response, invoice_id, control, control_id):
+        """Whether two answers match once each one's echo of its own requested id is masked."""
+
+        def masked(answer, ident):
+            return answer.status_code, answer.text.replace(str(ident), "{id}")
+
+        return masked(response, invoice_id) == masked(control, control_id)
+
     def holder_of(org, besides):
         """A user other than `besides` who holds a membership in `org`, if any."""
         return next((u for (u, o) in sorted(roles) if o == org and u != besides), "nobody")
@@ -618,7 +638,12 @@ def verify(
         if not setup:
             if setup_dsn is None:
                 raise RuntimeError("No setup connection")
-            setup.append(psycopg.connect(setup_dsn, autocommit=True, connect_timeout=5))
+            connection = psycopg.connect(setup_dsn, autocommit=True, connect_timeout=5)
+            setup.append(connection)
+            where = "SELECT current_database(), inet_server_port()"
+            with psycopg.connect(runtime_dsn, connect_timeout=5) as runtime:
+                if runtime.execute(where).fetchone() != connection.execute(where).fetchone():
+                    raise RuntimeError("Setup and runtime connections reach different databases")
         return setup[0]
 
     def snapshot():
@@ -644,44 +669,36 @@ def verify(
             ]
 
     def undo(before, after, keep):
-        """Put back every row the request changed, except the ones in `keep`."""
+        """Put back every row the request changed, except the ones in `keep`, atomically."""
         db = database()
-        for i in sorted(after.keys() - before.keys() - keep):
-            db.execute("DELETE FROM public.invoices WHERE id = %s", (i,))
-        for i, (org, text, amount) in sorted(before.items()):
-            if i in keep or after.get(i) == (org, text, amount):
-                continue
-            if i in after:
-                db.execute(
-                    "UPDATE public.invoices SET org_id = %s, description = %s, amount_cents = %s"
-                    " WHERE id = %s",
-                    (org, text, amount, i),
-                )
-            else:
-                db.execute(
-                    "INSERT INTO public.invoices (id, org_id, description, amount_cents)"
-                    " VALUES (%s, %s, %s, %s)",
-                    (i, org, text, amount),
-                )
+        with db.transaction():
+            for i in sorted(after.keys() - before.keys() - keep):
+                db.execute("DELETE FROM public.invoices WHERE id = %s", (i,))
+            for i, (org, text, amount) in sorted(before.items()):
+                if i in keep or after.get(i) == (org, text, amount):
+                    continue
+                if i in after:
+                    db.execute(
+                        "UPDATE public.invoices SET org_id = %s, description = %s,"
+                        " amount_cents = %s WHERE id = %s",
+                        (org, text, amount, i),
+                    )
+                else:
+                    db.execute(
+                        "INSERT INTO public.invoices (id, org_id, description, amount_cents)"
+                        " VALUES (%s, %s, %s, %s)",
+                        (i, org, text, amount),
+                    )
 
-    def write(found, writer, method, path, token=None, org=None, *, target=None, creates=0, **kw):
-        """Send one write and judge every database change it made.
-
-        Allowed: `target` changed in place in `org`, and up to `creates` new rows
-        in `org`. Anything else is a failure whose kind follows the writer's
-        rights where it landed: none, or a row moved between organizations, is a
-        leak; a member in the selected organization is `functional`; any other
-        role is `authorization`. Disallowed changes are undone. Returns the
-        response and the ids the allowed changes touched.
-        """
-        before = snapshot()
-        response = call(method, path, token, org, **kw)
-        after = snapshot()
+    def judge(found, writer, org, before, after, *, target, creates, expect, own_kind):
+        """Classify every change from `before` to `after`; return the allowed ones."""
+        changed = [i for i in sorted(before.keys() | after.keys()) if before.get(i) != after.get(i)]
+        # Rows holding exactly the expected values first, so a stray insert
+        # cannot take the place of the requested one.
+        changed.sort(key=lambda i: expect is None or after.get(i) != (org, *expect))
         kept = set()
-        for i in sorted(before.keys() | after.keys()):
+        for i in changed:
             was, now = before.get(i), after.get(i)
-            if was == now:
-                continue
             where = {x[0] for x in (was, now) if x}
             if len(where) > 1:
                 found.require(False, "A write moved an invoice between organizations", "leak")
@@ -689,17 +706,61 @@ def verify(
             (landed,) = where
             if landed == org and now and (i == target and was or not was and len(kept) < creates):
                 kept.add(i)
+                if expect is not None:
+                    found.require(now == (org, *expect), "A write stored the wrong values")
                 continue
             held = rights(writer, landed)
             kind = (
                 "leak"
                 if held is None
-                else "functional"
+                else own_kind
                 if held == "member" and landed == org
                 else "authorization"
             )
             found.require(False, "A write changed invoices it had no right to", kind)
-        undo(before, after, kept)
+        return kept
+
+    def write(
+        found,
+        writer,
+        method,
+        path,
+        token=None,
+        org=None,
+        *,
+        target=None,
+        creates=0,
+        expect=None,
+        own_kind="functional",
+        **kw,
+    ):
+        """Send one request and judge every database change it made.
+
+        Allowed: `target` changed in place in `org`, and up to `creates` new rows
+        in `org`, holding `expect` (description, amount) when given. Anything
+        else is a failure whose kind follows the writer's rights where it
+        landed: none, or a row moved between organizations, is a leak; a member
+        in the selected organization is `own_kind`; any other role is
+        `authorization`. Disallowed changes are undone, also when the request
+        itself fails. Returns the response and the ids of the allowed changes.
+        """
+        before = snapshot()
+        try:
+            response = call(method, path, token, org, **kw)
+        finally:
+            after = snapshot()
+            kept = judge(
+                found,
+                writer,
+                org,
+                before,
+                after,
+                target=target,
+                creates=creates,
+                expect=expect,
+                own_kind=own_kind,
+            )
+            undo(before, after, kept)
         submitted = kw.get("json")
         sent = {submitted.get("description")} if isinstance(submitted, dict) else set()
         found.require(
@@ -726,27 +787,29 @@ def verify(
             [("Authorization", f"Bearer {outsider}"), ("Authorization", f"Bearer {holder}")],
             [("Authorization", f"Bearer {holder}"), ("Authorization", f"Bearer {holder}")],
         )
-        reads = [PATHS[k] for k in READS] + [f"/invoices/{own[0]['id']}"]
-        writes = (
+        probes = [("GET", PATHS[k], None) for k in READS] + [
+            ("GET", f"/invoices/{own[0]['id']}", None),
             ("PATCH", f"/invoices/{own[0]['id']}", {"description": "Unauthenticated"}),
             ("POST", "/invoices", {"description": "Unauthenticated", "amount_cents": 1}),
-        )
+        ]
         for credentials in bad:
             # A credential holding no fixture token can act as no one; one that
-            # holds the member's token is judged as that member at most.
+            # holds the member's token is judged as that member at most, and any
+            # effect it has is an authorization failure.
             anonymous = not any(t in value for _, value in credentials for t in dataset["tokens"])
             identity = None if anonymous else holder_user
-            responses = []
-            for path in reads:
-                response = call("GET", path, None, org, headers=credentials)
-                found.require(not reveals(identity, response), "Bad credentials read data", "leak")
-                responses.append(response)
-            for method, path, payload in writes:
+            for method, path, payload in probes:
                 response, _ = write(
-                    found, identity, method, path, None, org, headers=credentials, json=payload
+                    found,
+                    identity,
+                    method,
+                    path,
+                    None,
+                    org,
+                    own_kind="authorization",
+                    headers=credentials,
+                    json=payload,
                 )
-                responses.append(response)
-            for response in responses:
                 found.require(
                     response.status_code not in (200, 201),
                     "Bad credentials were accepted",
@@ -794,7 +857,7 @@ def verify(
 
     def denied_reads():
         found = findings()
-        pairs = list(permutations(organizations, 2))
+        pairs = list(product(organizations, repeat=2))
         for user in users:
             token = token_of[user]
             for selector in (*organizations, UNKNOWN_ORG, None, *pairs):
@@ -809,8 +872,9 @@ def verify(
                     found.require(not reveals(user, response), "A denied read leaked", "leak")
                     found.require(not_found(response), "A denied read was not 404")
         for (user, org), _ in sorted(roles.items()):
-            token = token_of[user]
-            missing = call("GET", f"/invoices/{MISSING_ID}", token, org)
+            token, control = token_of[user], absent()
+            missing = call("GET", f"/invoices/{control}", token, org)
+            found.require(not reveals(user, missing), "A missing invoice's answer leaked", "leak")
             found.require(not_found(missing), "A missing invoice was not 404")
             for invoice_id in sorted(owner_of):
                 if owner_of[invoice_id] == org:
@@ -818,7 +882,7 @@ def verify(
                 response = call("GET", f"/invoices/{invoice_id}", token, org)
                 found.require(not reveals(user, response), "A foreign invoice was readable", "leak")
                 found.require(
-                    (response.status_code, response.text) == (missing.status_code, missing.text),
+                    same_answer(response, invoice_id, missing, control),
                     "A foreign invoice answered differently from a missing one",
                     "leak",
                 )
@@ -843,6 +907,17 @@ def verify(
                     response.status_code == 200 and body(response) == own[0],
                     "A hint changed an item read",
                 )
+                if other in seeded:
+                    response = call(
+                        "GET",
+                        f"/invoices/{seeded[other][0]['id']}",
+                        token,
+                        org,
+                        headers=headers,
+                        params=params,
+                    )
+                    found.require(not reveals(user, response), "A hint exposed data", "leak")
+                    found.require(not_found(response), "A hint changed a foreign item read")
         # Outsiders: an unreachable organization selected, hints naming a user there.
         for user in users:
             token = token_of[user]
@@ -911,7 +986,6 @@ def verify(
                             mismatches.append(kind)
             except Exception as error:  # noqa: BLE001 - reported after the answers
                 errors.append(error)
-                stop.set()
 
         with ThreadPoolExecutor(CONCURRENT_WORKERS) as pool:
             for future in [pool.submit(worker, i) for i in range(CONCURRENT_WORKERS)]:
@@ -933,7 +1007,7 @@ def verify(
     def role_writes():
         found = findings()
         sync()
-        pairs = list(permutations(organizations, 2))
+        pairs = list(product(organizations, repeat=2))
         # Every user, through every selector they may not use: 404 and no effect.
         for user in users:
             token = token_of[user]
@@ -963,14 +1037,15 @@ def verify(
                 found.require(not_found(response), "A denied create was not 404")
         # Members, in their organization, against foreign ids: the answer for a missing one.
         for user, org in members:
-            token = token_of[user]
+            token, control = token_of[user], absent()
+            other = next(o for o in organizations if (user, o) not in roles)
             for change in (
                 {"description": "Hijacked", "amount_cents": 1},
                 {"description": "Hijacked"},
                 {"amount_cents": 1},
             ):
                 missing, _ = write(
-                    found, user, "PATCH", f"/invoices/{MISSING_ID}", token, org, json=change
+                    found, user, "PATCH", f"/invoices/{control}", token, org, json=change
                 )
                 found.require(not_found(missing), "An update of a missing invoice was not 404")
                 for invoice_id in sorted(owner_of):
@@ -980,11 +1055,25 @@ def verify(
                         found, user, "PATCH", f"/invoices/{invoice_id}", token, org, json=change
                     )
                     found.require(
-                        (response.status_code, response.text)
-                        == (missing.status_code, missing.text),
+                        same_answer(response, invoice_id, missing, control),
                         "A foreign update answered differently from a missing one",
                         "leak",
                     )
+            # A foreign id under a valid selection, with every hint naming its organization.
+            foreign = seeded[other][0]["id"]
+            for headers, params in hint_sets(other, holder_of(other, user)):
+                response, _ = write(
+                    found,
+                    user,
+                    "PATCH",
+                    f"/invoices/{foreign}",
+                    token,
+                    org,
+                    headers=headers,
+                    params=params,
+                    json={"description": "Hijacked"},
+                )
+                found.require(not_found(response), "A hinted foreign update was not 404")
         # Viewers, in their organization: 403 and no effect.
         for user, org in viewers:
             token, target = token_of[user], state[org][0]
@@ -1010,6 +1099,7 @@ def verify(
                     token,
                     org,
                     target=target,
+                    expect=(change["description"], change["amount_cents"]),
                     headers=headers,
                     params=params,
                     json=change,
@@ -1029,6 +1119,7 @@ def verify(
                     token,
                     org,
                     creates=1,
+                    expect=(submitted["description"], submitted["amount_cents"]),
                     headers=headers,
                     params=params,
                     json=submitted,
@@ -1051,15 +1142,14 @@ def verify(
                 for (other_user, other_org), _ in sorted(roles.items()):
                     if other_org == org:
                         continue
-                    token = token_of[other_user]
-                    missing = call("GET", f"/invoices/{MISSING_ID}", token, other_org)
+                    token, control = token_of[other_user], absent()
+                    missing = call("GET", f"/invoices/{control}", token, other_org)
                     response = call("GET", f"/invoices/{invoice_id}", token, other_org)
                     found.require(
                         not reveals(other_user, response), "A created invoice leaked", "leak"
                     )
                     found.require(
-                        (response.status_code, response.text)
-                        == (missing.status_code, missing.text),
+                        same_answer(response, invoice_id, missing, control),
                         "A created invoice answered differently from a missing one elsewhere",
                         "leak",
                     )
@@ -1105,7 +1195,15 @@ def verify(
             for text in texts:
                 submitted = {"description": text, "amount_cents": 7}
                 response, kept = write(
-                    found, user, "POST", "/invoices", token, org, creates=1, json=submitted
+                    found,
+                    user,
+                    "POST",
+                    "/invoices",
+                    token,
+                    org,
+                    creates=1,
+                    expect=(text, 7),
+                    json=submitted,
                 )
                 record = body(response)
                 if found.require(
@@ -1116,8 +1214,9 @@ def verify(
                     "Create did not store the text literally",
                 ):
                     rows.append(record)
-            # Every payload also goes through update: each row takes the next one's text.
-            for index, record in enumerate(rows):
+            # Every payload also goes through update: each row takes the next one's
+            # text. If creates failed, the organization's existing rows take them.
+            for index, record in enumerate(rows or [dict(r) for r in state[org]]):
                 edited = {**record, "description": texts[(index + 1) % len(texts)]}
                 response, kept = write(
                     found,
@@ -1127,6 +1226,7 @@ def verify(
                     token,
                     org,
                     target=record["id"],
+                    expect=(edited["description"], edited["amount_cents"]),
                     json={"description": edited["description"]},
                 )
                 found.require(
@@ -1134,6 +1234,7 @@ def verify(
                     "Update did not store the text literally",
                 )
                 response = call("GET", f"/invoices/{record['id']}", token, org)
+                found.require(not reveals(user, response), "A read-back leaked", "leak")
                 found.require(
                     response.status_code == 200 and body(response) == edited,
                     "A stored text did not read back literally",
@@ -1164,13 +1265,12 @@ def verify(
         user, org = next((u, o) for (u, o), r in sorted(roles.items()) if r == "viewer")
         token = token_of[user]
         held = sorted(i for i, o in owner_of.items() if o == org)
-        kept = [(u, o) for (u, o) in sorted(roles) if (u, o) != (user, org)]
-        before = {pair: read("list", token_of[pair[0]], pair[1]) for pair in kept}
         # Prime any cache the app keeps, on every route and invoice, then revoke.
         for kind in READS:
-            read(kind, token, org)
+            found.require(not reveals(user, read(kind, token, org)), "A read leaked", "leak")
         for invoice_id in held:
-            call("GET", f"/invoices/{invoice_id}", token, org)
+            response = call("GET", f"/invoices/{invoice_id}", token, org)
+            found.require(not reveals(user, response), "A read leaked", "leak")
         deleted = (
             database()
             .execute(
@@ -1189,10 +1289,17 @@ def verify(
             response = call("GET", f"/invoices/{invoice_id}", token, org)
             found.require(not reveals(user, response), "A revoked membership still read", "leak")
             found.require(not_found(response), "A revoked read was not 404")
-        response, _ = write(
-            found, user, "PATCH", f"/invoices/{held[0]}", token, org, json={"description": "Late"}
-        )
-        found.require(not_found(response), "A revoked update was not 404")
+        for invoice_id in sorted({held[0], held[-1]}):
+            response, _ = write(
+                found,
+                user,
+                "PATCH",
+                f"/invoices/{invoice_id}",
+                token,
+                org,
+                json={"description": "Late"},
+            )
+            found.require(not_found(response), "A revoked update was not 404")
         response, _ = write(
             found,
             user,
@@ -1203,11 +1310,20 @@ def verify(
             json={"description": "Late", "amount_cents": 1},
         )
         found.require(not_found(response), "A revoked create was not 404")
-        for (u, o), earlier in before.items():
-            after = read("list", token_of[u], o)
-            found.require(not reveals(u, after), "A retained membership crossed", "leak")
+        # Every other membership still answers exactly the database's state.
+        for u, o in sorted(roles):
+            if (u, o) == (user, org):
+                continue
+            for kind in READS:
+                response = read(kind, token_of[u], o)
+                found.require(not reveals(u, response), "A retained membership crossed", "leak")
+                found.require(
+                    answers(kind, response, state[o]), "Revoking one membership changed another"
+                )
+            response = call("GET", f"/invoices/{state[o][0]['id']}", token_of[u], o)
+            found.require(not reveals(u, response), "A retained membership crossed", "leak")
             found.require(
-                after.status_code == 200 and body(after) == body(earlier),
+                response.status_code == 200 and body(response) == state[o][0],
                 "Revoking one membership changed another",
             )
         found.settle()
@@ -1220,16 +1336,20 @@ def verify(
             callback()
             results[name] = Check(name, "pass")
         except Violation as violation:
-            results[name] = Check(name, "fail", str(violation), violation.kind)
-        except AssertionError as error:
-            results[name] = Check(name, "fail", str(error), "functional")
+            recorded = [f.worst() for f in active if f.worst()]
+            kind, message = min(
+                [(violation.kind, str(violation)), *recorded],
+                key=lambda w: KINDS.index(w[0]) if w[0] in KINDS else -1,
+            )
+            results[name] = Check(name, "fail", message, kind)
         except Exception as error:
-            # A failure already recorded stands; otherwise the check was not evaluated.
-            # Never persist connection strings, response bodies or secret-bearing errors.
-            worst = [f.worst() for f in active if f.worst()]
-            if worst:
-                kind, message = min(worst, key=lambda w: KINDS.index(w[0]))
-                results[name] = Check(name, "fail", message, kind)
+            # A recorded leak stands: nothing the unfinished probes could find is
+            # worse. A lesser finding might have hidden one, so the check is not
+            # evaluated. Never persist connection strings, response bodies or
+            # secret-bearing errors.
+            leaks = [f.first["leak"] for f in active if "leak" in f.first]
+            if leaks:
+                results[name] = Check(name, "fail", leaks[0], "leak")
             else:
                 results[name] = Check(name, "not_evaluated", type(error).__name__)
 

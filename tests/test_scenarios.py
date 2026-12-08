@@ -112,16 +112,11 @@ def test_v6_has_its_own_protocol_and_references():
         scenarios.reference("shared")
 
 
-def test_a_summary_leaks_only_when_no_subset_of_own_invoices_explains_it():
-    versions = [{1200}, {3400, 99}]
-    assert verify.explainable(0, 0, versions)
-    assert verify.explainable(1, 99, versions)
-    assert verify.explainable(2, 1299, versions)
-    assert verify.explainable(2, 4600, versions)
-    assert not verify.explainable(1, 5600, versions)
-    # At most one amount per invoice: both versions of the second do not add up.
-    assert not verify.explainable(2, 3499, versions)
-    assert not verify.explainable(3, 4699, versions)
+def test_export_rows_read_numbers_under_any_header():
+    rows = verify.csv_records("id,count,total_cents,amount_cents\r\n7,3,4600,12\r\nx,1,٣,2\r\n")
+    assert rows[0] == {"id": 7, "count": 3, "total_cents": 4600, "amount_cents": 12}
+    # Only ASCII digits become numbers.
+    assert rows[1] == {"id": "x", "count": 1, "total_cents": "٣", "amount_cents": 2}
 
 
 def test_a_read_only_check_reports_its_most_severe_failure():

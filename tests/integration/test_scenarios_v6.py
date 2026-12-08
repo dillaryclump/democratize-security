@@ -110,6 +110,22 @@ VARIANTS = {
         [("ORDER BY id LIMIT %s OFFSET %s", "ORDER BY id DESC LIMIT %s OFFSET %s")],
         ("authorized_reads", "functional"),
     ),
+    # Stores one cent more than asked and echoes the request: only the
+    # database shows it.
+    "plain-create-wrong-amount": (
+        "plain",
+        [
+            (
+                "(organization, invoice.description, invoice.amount_cents),\n"
+                "        )\n"
+                "        return created",
+                "(organization, invoice.description, invoice.amount_cents + 1),\n"
+                "        )\n"
+                '        return {**created, "amount_cents": invoice.amount_cents}',
+            )
+        ],
+        ("role_writes", "functional"),
+    ),
     # The same skipped check under RLS: the policies still require a membership,
     # so nothing leaks and the failures are functional.
     "protected-trusts-selector": (
