@@ -97,8 +97,39 @@ class _Response:
 
 
 def test_an_unhealthy_answer_is_inconclusive_not_safe():
-    for response in (_Response(503, {"detail": "down"}), _Response(200, {"not": "a list"})):
+    for response in (
+        _Response(503, {"detail": "down"}),
+        _Response(200, {"not": "a list"}),
+        _Response(200, [{}]),
+        _Response(200, [{"id": "1"}]),
+    ):
         with pytest.raises(mutants.Inconclusive):
             mutants._listed(response)
+    assert mutants._listed(_Response(200, [{"id": 1}, {"id": 2, "x": 0}])) == {1, 2}
     # Only where refusing is the safe answer does a refusal count as no rows.
     assert mutants._ids(_Response(401, {"detail": "Authentication required"})) == set()
+
+
+def test_a_summary_is_read_from_its_two_contract_fields():
+    assert mutants._totals({"count": 1, "total_cents": 5, "currency": "usd"}) == {
+        "count": 1,
+        "total_cents": 5,
+    }
+    for wrong in ({"count": 1}, [1, 5], None):
+        with pytest.raises(mutants.Inconclusive):
+            mutants._totals(wrong)
+
+
+def test_an_attack_that_never_reached_the_app_is_inconclusive():
+    httpx = pytest.importorskip("httpx")
+
+    def refused():
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(mutants.Inconclusive):
+        mutants._attempt(refused, "PATCH", "/invoices/1")
+
+    def dropped():
+        raise httpx.RemoteProtocolError("dropped after the write")
+
+    mutants._attempt(dropped, "PATCH", "/invoices/1")  # may have committed: the victim decides
