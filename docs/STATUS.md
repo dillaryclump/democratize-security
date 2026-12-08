@@ -27,6 +27,7 @@ Check live [issues](https://github.com/dillaryclump/democratize-security/issues)
 5. **Production identity** remains undecided. The fixture's fixed bearer tokens are not authentication.
 6. **Thirteen Dependabot PRs** are open and unreviewed: seven version bumps (#3, #73, #74, #76 to #79) and six security updates (#83, #86 to #90). Security updates were enabled on 2026-11-15, and #90 superseded #82. Branches opened before the `full_tool` image fix fail their pilot CI jobs until they are rebased.
 7. **179 Dependabot alerts are open**, in five packages: `certifi` (critical, 82 manifests), `opentelemetry-api` (medium, 55 manifests), `filelock` (40 alerts in `uv.lock`: 1 high, 13 medium, 26 low), `semver` (1 high) and `pytest` (1 medium). Most are one pinned requirement repeated across the task directories. Updating the pinned files under `tasks/pilot/` changes the task digests that `campaigns/pilot.v2.json` pins, so the campaign must be re-pinned in the same change.
+8. **The test VM's clock is unstable.** On the WSL virtual machine that runs the test environment and `ds-worker`, the `tsc` clock source runs about 8% fast and `systemd-timesyncd` steps it back about 2.5 s every 32 s, so in-VM timeouts are about 8% short. The Harbor audit no longer depends on that clock ([#93](https://github.com/dillaryclump/democratize-security/issues/93)). A likely fix is `clocksource=hyperv_clocksource_tsc_page` in `.wslconfig`'s `kernelCommandLine`. Applying it restarts WSL and stops `ds-worker`, so it is the owner's decision.
 
 ## Implemented capabilities
 

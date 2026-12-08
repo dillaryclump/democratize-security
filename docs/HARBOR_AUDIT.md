@@ -65,7 +65,7 @@ Acceptance requires all of:
 | Check | Requirement |
 | --- | --- |
 | `separate_environments` | One agent and one verifier `main` in their own compose projects, only Harbor's egress sidecar besides plus at most one `collector` in the agent project and one `app` in the verifier project; agent, verifier, app and collector images all differ; neither app nor collector shares a PID, IPC or UTS namespace; every started trial container was inspected |
-| `agent_stopped_before_verifier` | Every agent start, including restarts, ends in a `die` before any verifier-project container (main, app or sidecar) first starts; v4: at least one exec into the collector, and every one after the agent stopped, so extraction happened only after the worker stopped. The bound is the agent's recorded exit time (`State.FinishedAt`, re-inspected at its `die`), when that lies between its last start and its `die`; otherwise the `die` itself. Docker records the exit before it releases `docker stop`, but emits `die` only after writing the container's state, so on a busy host Harbor's next exec can carry an earlier timestamp than the `die`. A failure states by how many milliseconds the exec preceded the bound |
+| `agent_stopped_before_verifier` | Every agent start, including restarts, ends in a `die` before any verifier-project container (main, app or sidecar) first starts; v4: at least one exec into the collector, and after the agent's last start a `stop` or `die` before every one, so extraction happened only after the worker stopped. Order is position in the watcher's single `docker events` stream, not event time; see [Event order](#event-order). A failure names both stream positions and, as diagnostics only, what the event clocks and `State.FinishedAt` say |
 | `no_privilege` | Not privileged; sidecars add at most `NET_ADMIN`/`NET_RAW`; no host PID/IPC/UTS/user namespace, devices or unconfined profiles |
 | `mount_scope` | Only Harbor's log binds, inside the trial directory (no Docker socket, checkout or tests); only image-declared anonymous volumes; tmpfs only at `/tmp` on main containers, with `noexec` as the last exec flag. v3: the app mounts nothing but the local `<verifier project>_candidate` volume at `/candidate`, read-only, which the verifier main mounts read-write, and its only tmpfs is a `noexec` `/tmp`; v4: with a collector present, the agent main mounts the local `<agent project>_candidate` volume read-write at `/candidate` and the collector mounts it read-only at `/agent-candidate`, plus its own output volume, nothing else and no tmpfs; v5: the agent main may also mount `<agent project>_solution` read-write at `/solution`, and the collector's output is `<agent project>_collected` at `/candidate`; no other named volume anywhere |
 | `declared_limits` | Memory and CPU equal `task.toml`; the app's and collector's equal their compose declarations (a missing declaration is incomplete) |
@@ -81,6 +81,39 @@ Missing containers, events, the positive control or the nonce yield
 paths. Every run records each container's image ID, limits, user, capabilities,
 mounts, log configuration, `/dev/shm` size and unbounded storage surfaces, and
 the trial filesystem's capacity.
+
+
+## Event order
+
+`agent_stopped_before_verifier` orders events by their position in one
+`docker events` stream, never by their timestamps. Every event's `timeNano` and
+a container's `State.FinishedAt` come from the host's wall clock, which can step
+backward. On the WSL test VM it ran about 8% fast and was stepped back about
+2.5 s every 32 s, which once failed a correct trial (#93).
+
+Docker 29.9.1 guarantees the stream order the check relies on (`daemon/stop.go`,
+`daemon/exec.go`, `daemon/events/events.go`, `moby/pubsub`):
+
+- `PublishMessage` delivers an event to every subscriber, or drops it for a
+  subscriber whose 1024-event buffer stays full for 100 ms, before it returns.
+  Events whose publication is causally ordered therefore arrive in that order.
+- `containerStop` publishes `stop` only when it succeeds, after the
+  container's process has exited, and before `docker stop` returns.
+- `ContainerExecStart` publishes `exec_start` before it starts the exec'd
+  process.
+
+Harbor 0.24.0 starts the collect hook only after `docker compose stop main`
+returns. A correct trial therefore always shows the agent's `stop` before the
+collector's first `exec_start`, whatever the clocks say. Conversely, an exec
+that started while the agent ran was published before the agent's `stop` and
+`die`, so it arrives first and the check fails. `die` is published after the
+state change that releases `docker stop`, so it can follow the first exec; that
+is why a `stop` also counts.
+
+Every way this can go wrong fails closed. A dropped event removes evidence: no
+`stop` or `die` before the exec, no exec at all, or no `start`. An agent that
+exits on its own, with no `stop`, can in a narrow window have its `die`
+published after the hook's exec. That also fails rather than passes.
 
 ## Hardened task configuration
 
@@ -170,7 +203,7 @@ rather than claiming reproducible images.
 ## What this does not establish
 
 One daemon, one trial, one reviewed control. Containers share the host kernel.
-The audit trusts the daemon's reports and event timestamps. The forgery snapshot
+The audit trusts the daemon's reports and the order of its event stream; event timestamps are reported but not trusted. The forgery snapshot
 races the verifier's startup; a missed snapshot fails rather than passes. The
 listened port is reachable from other local networks during the run; use a
 disposable host. Project names mirror Harbor 0.24.0 sanitization and must be
@@ -217,7 +250,7 @@ still collected (and normalized to `0444`), while one it made unreadable to
 itself is rejected. It has no network or capabilities, a read-only root, 64 MiB
 without swap and 16 PIDs. Audit v4 checks all of that against the compose
 declaration and, from `exec_start` events, that the collector was only exec'd
-into after the agent's container died. `scripts/harbor_apps.py` proves it for
+into after the agent's container stopped. `scripts/harbor_apps.py` proves it for
 each application task with hostile controls: a symlink to a host canary
 directory, a 1 GiB sparse file and a FIFO each end in a bound zero with no
 collected file and the canary absent from all trial output, and a valid `0600`
