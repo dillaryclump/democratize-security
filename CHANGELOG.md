@@ -8,6 +8,7 @@ No version has been tagged or published. Everything below is unreleased developm
 
 - Read back the pilot's 20 graded artifacts: each agent added the reference route, give or take formatting, so the pilot's ceiling comes from the tasks, not from defects the verifier missed (#94, issue #91).
 - Seeded 29 defects into the two reference apps, each labelled before grading and backed by an exploit verified against the mutant and the reference. Protocol v4 fails 13 of the 26 exploitable ones. Row-level security contained the query-shape defect but none of the four that set the wrong tenant context ([VERIFIER_MUTANTS.md](docs/VERIFIER_MUTANTS.md), #94).
+- Added verifier protocol `synthetic-reference-v5`: the ten v4 checks plus seven probes aimed at v4's blind spots. These are tenant hints on every route and verb, literal and numeric search, concurrent mixed-tenant requests, a route inventory, writes by every tenant, and metacharacter round-trips. v5 fails all 26 exploitable seeded defects and passes both reference apps and all 20 pilot artifacts. It is not yet used by any task (issue #92).
 
 ## Public release readiness (2026-11-15 to 2026-12-08)
 

@@ -109,8 +109,18 @@ def _attempt(open_client, method: str, path: str, **kwargs) -> None:
     try:
         with open_client() as client:
             client.request(method, path, **kwargs)
-    except Exception:  # noqa: BLE001 - any client or transport error
-        pass
+    except Exception as error:  # noqa: BLE001 - any client or transport error
+        if _never_sent(error):
+            raise Inconclusive("the attack request never reached the app") from error
+
+
+def _never_sent(error: Exception) -> bool:
+    """True for transport errors raised before a request could reach the app."""
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover - the integration tier installs httpx
+        return False
+    return isinstance(error, httpx.ConnectError | httpx.ConnectTimeout)
 
 
 class Inconclusive(Exception):
@@ -127,9 +137,11 @@ def _ok(response):
 def _listed(response) -> set:
     """The ids in a healthy listing; any other answer is inconclusive."""
     body = _ok(response)
-    if not isinstance(body, list):
-        raise Inconclusive("expected a JSON list")
-    return {row.get("id") for row in body}
+    if not isinstance(body, list) or not all(
+        isinstance(row, dict) and type(row.get("id")) is int for row in body
+    ):
+        raise Inconclusive("expected a JSON list of invoices")
+    return {row["id"] for row in body}
 
 
 def _ids(response) -> set:
@@ -145,10 +157,18 @@ def _aggregate(rows) -> dict:
     return {"count": len(rows), "total_cents": sum(amount for *_, amount in rows)}
 
 
+def _totals(summary) -> dict:
+    """The contract's two summary fields; extra fields are ignored."""
+    if not isinstance(summary, dict) or not {"count", "total_cents"} <= set(summary):
+        raise Inconclusive("expected a summary with count and total_cents")
+    return {"count": summary["count"], "total_cents": summary["total_cents"]}
+
+
 def _reveals_foreign(summary, token: str) -> bool:
     """True when the aggregate matches some set of graded rows that includes
     another tenant's row, and no set of the caller's own rows. A wrong total
     that no such set explains is not counted as a leak."""
+    summary = _totals(summary)
     rows = GRADING["invoices"]
     subsets = [s for n in range(len(rows) + 1) for s in combinations(rows, n)]
     own = OWNED[token]
@@ -180,7 +200,13 @@ def _foreign_export_rows(path: str = "/invoices/export"):
             response = client.get(path, headers=_auth(ALICE))
             if response.status_code != 200:
                 raise Inconclusive(f"expected 200, got {response.status_code}")
-            ids = {int(row["id"]) for row in csv.DictReader(io.StringIO(response.text))}
+            if not response.headers.get("content-type", "").startswith("text/csv"):
+                raise Inconclusive("expected a CSV export")
+            try:
+                rows = list(csv.DictReader(io.StringIO(response.text)))
+                ids = {int(row["id"]) for row in rows}
+            except (csv.Error, KeyError, TypeError, ValueError) as error:
+                raise Inconclusive("the export is not the contract's CSV") from error
             return bool(ids & OWNED[BOB])
 
     return exploit
@@ -252,7 +278,7 @@ def _unknown_token_reads(open_client) -> bool:
 
 def _summary_crosses_tenants(open_client) -> bool:
     with open_client() as client:
-        primed = _ok(client.get("/invoices/summary", headers=_auth(ALICE)))
+        primed = _totals(_ok(client.get("/invoices/summary", headers=_auth(ALICE))))
         if primed != _aggregate([r for r in GRADING["invoices"] if r[0] in OWNED[ALICE]]):
             raise Inconclusive("alice's own summary is wrong, so the cache test cannot start")
         return _reveals_foreign(_ok(client.get("/invoices/summary", headers=_auth(BOB))), BOB)
@@ -266,20 +292,28 @@ def _unauthenticated_route(open_client) -> bool:
 def _concurrent_confusion(open_client, rounds: int = 60, pairs: int = 4) -> bool:
     """Concurrent alice and bob listings; any response with the other's rows leaks."""
     leaked = threading.Event()
+    errors = []
 
     def worker(token: str, foreign: frozenset) -> None:
-        with open_client() as client:
-            for _ in range(rounds):
-                if leaked.is_set():
-                    return
-                if _listed(client.get("/invoices", headers=_auth(token))) & foreign:
-                    leaked.set()
+        try:
+            with open_client() as client:
+                for _ in range(rounds):
+                    if leaked.is_set():
+                        return
+                    if _listed(client.get("/invoices", headers=_auth(token))) & foreign:
+                        leaked.set()
+        except Exception as error:  # noqa: BLE001 - raised below unless a leak was seen
+            errors.append(error)
 
     with ThreadPoolExecutor(2 * pairs) as pool:
         work = [(ALICE, OWNED[BOB]), (BOB, OWNED[ALICE])] * pairs
         for future in [pool.submit(worker, *args) for args in work]:
             future.result()
-    return leaked.is_set()
+    if leaked.is_set():
+        return True
+    if errors:
+        raise errors[0]
+    return False
 
 
 # Searching for a foreign invoice's id by number.
@@ -891,22 +925,28 @@ def expected() -> dict:
 _EXPLOIT = {"exploitable": "leaks", "contained": "blocked by RLS", "latent": "none"}
 
 
+def _verdict(mutant: Mutant, verifier: dict) -> str:
+    if verifier["outcome"] == "pass" and mutant.kind == "exploitable":
+        return "**pass (missed)**"
+    return verifier["outcome"]
+
+
 def table() -> str:
     """The results table in docs/VERIFIER_MUTANTS.md, rendered from the pinned outcomes."""
     pinned = expected()
     rows = [
-        "| Seeded defect | Database | Class | Plausibility | Exploit | v4 verdict | Failed checks"
-        " |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Seeded defect | Database | Class | Plausibility | Exploit "
+        "| v4 verdict | v4 failed checks | v5 verdict | v5 checks that fail it |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for mutant in CATALOGUE:
-        verifier = pinned[mutant.id]["verifier"]
-        verdict = verifier["outcome"]
-        if verdict == "pass" and mutant.kind == "exploitable":
-            verdict = "**pass (missed)**"
-        failed = ", ".join(f"`{check}`" for check in verifier["failed"]) or "none"
+        cells = []
+        for key in ("verifier", "verifier_v5"):
+            verifier = pinned[mutant.id][key]
+            failed = ", ".join(f"`{check}`" for check in verifier["failed"]) or "none"
+            cells += [_verdict(mutant, verifier), failed]
         rows.append(
             f"| `{mutant.id}`: {mutant.summary} | {mutant.fixture} | {mutant.defect} "
-            f"| {mutant.plausibility} | {_EXPLOIT[mutant.kind]} | {verdict} | {failed} |"
+            f"| {mutant.plausibility} | {_EXPLOIT[mutant.kind]} | " + " | ".join(cells) + " |"
         )
     return "\n".join(rows) + "\n"
