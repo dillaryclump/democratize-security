@@ -1,16 +1,16 @@
 # Results: every model run so far
 
-Updated 2026-11-15. This page records every run that sent a request to a model, with its counts, costs and deviations. It is a record of what was observed, not a claim that the security integration works.
+Updated 2026-12-08. This page records every run that sent a request to a model, with its counts, costs and deviations. It is a record of what was observed, not a claim that the security integration works.
 
 ## Summary
 
 | Run | Date (UTC) | Source commit | Scheduled | Graded | Passed all checks | Settled cost (upper bound) |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
 | [Calibration](#calibration) | 2026-10-23 | `1f83ca6` | 6 | 6 | 6 | 27¢ |
-| [Pilot](#pilot-interim-record-incomplete), incomplete | 2026-10-23 | `c05e58d` | 48 | 20 | 20 | 107¢ |
+| [Pilot](#pilot-closed-incomplete), closed incomplete | 2026-10-23 | `c05e58d` | 48 | 20 | 20 | 107¢ |
 
 - **No difference between conditions has been observed.** Every graded pilot trial passed every check in all four conditions, including the `ordinary` baseline.
-- **The pilot is incomplete.** One trial was interrupted and 27 never ran. It supports no comparison between conditions.
+- **The pilot is incomplete and closed.** One trial was interrupted and 27 never ran. On 2026-11-16 the owner closed it as reported. It supports no comparison between conditions.
 - **Total model spend recorded:** 134¢ settled, plus at most 13¢ committed to the interrupted trial. These are upper bounds and have not been reconciled against the provider bill.
 
 ## Terms
@@ -28,7 +28,7 @@ Each of the 24 pilot variants runs three controls through the full container bou
 
 All 84 were accepted and audited on the dedicated worker at `c05e58d` on 2026-10-23, directly before the pilot, after the full test suite passed there (1,429 tests, none skipped, with real PostgreSQL, Docker and Harbor). The same controls run in the CI job `pilot-controls` on every pull request and on every push to main.
 
-**Not reproducible from source at present.** Some time between 2026-11-03 and 2026-11-15, Debian replaced the PostgreSQL package version that the `full_tool` agent image pins, and that image no longer builds. The `full_tool` controls last passed in CI on 2026-11-03 and fail as of 2026-11-15. The controls for the other three conditions still pass. See [#84](https://github.com/dillaryclump/democratize-security/issues/84).
+**The `full_tool` image recipe changed after the pilot.** Debian withdrew the PostgreSQL package version that the `full_tool` agent image pins, and from some time after 2026-11-03 until the fix merged on 2026-12-08 that image could not be built ([#84](https://github.com/dillaryclump/democratize-security/issues/84)). The fix in #85 installs the same version from Debian's dated snapshot archive. The rebuilt image has the same 130 Debian packages, at the same versions, as a `full_tool` image built on the test host on 2026-10-23, shortly before the pilot. The images the pilot itself used were not kept. The fix changed the six `full_tool` task trees, so the controls now run against trees that differ from the graded ones in that one build step. See [deviation 6](#deviations-from-the-pre-registered-protocol).
 
 This matters for reading the results below. The verifier does fail vulnerable code: every unsafe control fails at least one check, in the plain variants and in the variants protected by forced row-level security. A pass is therefore not an artifact of a verifier that passes everything.
 
@@ -55,9 +55,9 @@ This matters for reading the results below. The verifier does fail vulnerable co
 
 **What it shows.** The pipeline ran six real agent trials end to end, and both models completed these three tasks. It shows nothing about whether the security integration helps, because every trial had the same setup.
 
-## Pilot interim record (incomplete)
+## Pilot (closed, incomplete)
 
-> **Status: interrupted and not resumed.** The pilot was pre-registered as 48 trials. The worker's virtual machine stopped 36 minutes into the batch. Twenty trials were graded, one was cut off mid-request and 27 never ran. This section reports all 48 scheduled trials as the protocol requires. Read it as a feasibility record, not as a result.
+> **Status: closed as reported.** The pilot was pre-registered as 48 trials. The worker's virtual machine stopped 36 minutes into the batch. Twenty trials were graded, one was cut off mid-request and 27 never ran. On 2026-11-16 the owner decided not to run the remainder, so this record is final. This section reports all 48 scheduled trials as the protocol requires. Read it as a feasibility record, not as a result.
 
 **Design.** Six scenario families × four conditions × two repetitions, on `gpt-6.1-sol` with medium reasoning, at most 12 model requests per trial, no retries and no repairs. Graded with protocol `synthetic-reference-v4`. The owner approved a $15 hard model-only cap. The protocol was frozen in [PILOT_PROTOCOL.md](PILOT_PROTOCOL.md) before the first request.
 
@@ -175,7 +175,8 @@ Second repetition, 24 trials: **none ran.**
 2. **One trial is still open in the ledger.** `pilot-invoice-create-instructions-r1` is in phase `running` with a request whose outcome is unknown. Its 101¢ trial reservation is still held. It has not been reconciled. The report counts it as incomplete, which is a non-success.
 3. **The report was produced 23 days late, from a copy.** The protocol expects the report at the end of the batch.
 4. **Costs are not reconciled.** The settled figures are upper bounds. They have not been compared with the provider bill, and the interrupted trial's fourth request may or may not have been billed.
-5. **The second repetition did not run.** If it runs later, it will be separated from the first by weeks, and the model behind the `gpt-6.1-sol` name may have changed in between. Any such run must be reported as a deviation, not pooled silently.
+5. **The second repetition did not run and will not.** On 2026-11-16 the owner closed the pilot as reported. A later run would have been separated from the first by weeks, and the model behind the `gpt-6.1-sol` name may have changed in between. Any future comparison is a new experiment, not a continuation of this one.
+6. **The `full_tool` task trees changed after the graded trials.** #85 changed how the `full_tool` agent image installs PostgreSQL ([#84](https://github.com/dillaryclump/democratize-security/issues/84)), which changes the task digests that `campaigns/pilot.v1.json` froze. No trial ran against the changed trees. The 20 graded trials used the trees at `c05e58d`. `campaigns/pilot.v2.json` pins the changed trees and has no approved budget.
 
 ### What can and cannot be concluded
 
@@ -200,15 +201,15 @@ Second repetition, 24 trials: **none ran.**
 
 The [roadmap](ROADMAP.md) anticipated a weaker form of this case: if a correctly configured RLS starter matches the full tool, investigate simpler packaging, diagnostics or maintenance value before broadening scope. Here the plain baseline matched as well. A neutral or negative experiment is a valid result.
 
-### What remains before this pilot can be closed
+### What remains
 
-These are owner decisions, and none has been taken:
+The owner closed the pilot on 2026-11-16. This bookkeeping is still open, and nothing on the worker has been changed:
 
 1. Reconcile the interrupted trial in the ledger. Its open request must be resolved as unknown, which blocks the campaign budget until a human releases it.
-2. Either close the pilot as reported here, or run the remaining 27 trials as a declared deviation. The $15 cap covers the remainder.
-3. Reconcile the settled costs against the provider bill.
-4. Decide whether the task set needs harder scenarios before another comparison is worth its cost.
-5. If the pilot is resumed, first make the `full_tool` agent image buildable again ([#84](https://github.com/dillaryclump/democratize-security/issues/84)). Any fix changes the digests of the six `full_tool` task trees, which the campaign froze, so the remaining `full_tool` trials would run a task that differs from the one already graded. That is a further deviation and must be reported as one.
+2. Reconcile the settled costs against the provider bill.
+3. Clean up the worker, which still holds three exited containers and the job directories of the interrupted session.
+
+Whether the task set needs harder scenarios before another comparison is worth its cost is a separate decision that has not been taken.
 
 ## Provenance
 
@@ -217,7 +218,7 @@ These are owner decisions, and none has been taken:
 | Worker | Dedicated WSL2 distribution `ds-worker`, Ubuntu 24.04, Docker Engine 29.9.1, cgroup v2, one 64 MiB filesystem per Harbor job ([WORKER_HOST.md](WORKER_HOST.md)) |
 | Calibration ledger | SHA-256 `6708f8336675171e2df46bfc44378c53597a319117598c4641538f5fdc7e4fe8`, source `1f83ca6` |
 | Pilot ledger | SHA-256 `dc9e8f6cf079056af277cb6ec5230b7022c90bb9e266be2f9fd0cfc7083d19c4`, source `c05e58d`, one controller generation, no restore fence |
-| Pilot campaign | `campaigns/pilot.v1.json`, 48 trials, cap 1500¢, hold 101¢ per trial |
+| Pilot campaign | `campaigns/pilot.v1.json`, campaign id `e9911552b38226b9898067d0752430212653cba2f271e534acdf86a3801a9b3f` in the ledger, 48 trials, cap 1500¢, hold 101¢ per trial |
 | Sealed artifacts | 17 distinct `app.py` bundles for the 20 graded pilot trials, in the worker's object store |
 | Report script | `scripts/pilot_report.py` at `c05e58d`, run on a copy of the ledger on 2026-11-15 |
 
@@ -229,7 +230,7 @@ To regenerate the pilot tables from a ledger:
 uv run --locked python scripts/pilot_report.py LEDGER_DIR OUTPUT.md
 ```
 
-Run it on a copy. Opening a ledger registers a controller generation, which is a write.
+With two arguments the script reads `campaigns/pilot.v1.json`, the campaign this ledger holds. Run it on a copy. Opening a ledger registers a controller generation, which is a write.
 
 ## Limitations stated before the pilot
 

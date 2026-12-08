@@ -4,18 +4,19 @@ What was built, grouped by milestone gate, newest first. Numbers refer to pull r
 
 No version has been tagged or published. Everything below is unreleased development at version `0.1.0.dev0`. For what is implemented right now see [docs/STATUS.md](docs/STATUS.md), and for what the model runs produced see [docs/RESULTS.md](docs/RESULTS.md).
 
-## Public release readiness (2026-11-15)
+## Public release readiness (2026-11-15 to 2026-12-08)
 
-- Licensed the project under Apache-2.0 and added `NOTICE`, package metadata and `CITATION.cff` (issue #80, [ADR 0002](docs/decisions/0002-licensing.md)).
-- Rewrote the README, added a documentation index and a results record, and reconciled the status page with what was actually run.
-- Recorded the interrupted pilot, which until then appeared nowhere in the repository.
-- Found and filed, but did not fix: the pilot's `full_tool` agent image no longer builds, because Debian replaced the PostgreSQL package version it pins (issue #84). The pilot CI jobs are red until it is fixed.
-- No code, test, task or protocol changed.
+- Licensed the project under Apache-2.0 and added `NOTICE`, package metadata and `CITATION.cff` (#81, issue #80, [ADR 0002](docs/decisions/0002-licensing.md)).
+- Rewrote the README, added a documentation index and a results record, and reconciled the status page with what was actually run (#81).
+- Recorded the interrupted pilot, which until then appeared nowhere in the repository (#81).
+- Fixed the pilot's `full_tool` agent image, which had stopped building when Debian withdrew the PostgreSQL package version it pins. The image now installs the same version from a dated Debian snapshot (#85, issue #84).
+- Added `campaigns/pilot.v2.json`, which restates the pilot design over the regenerated task trees and has no approved budget. `campaigns/pilot.v1.json` is unchanged as the record of the run (#85).
+- **Owner decision, 2026-11-16:** the pilot is closed as reported and its remaining 27 trials will not run.
 
 ## M4 Pilot (2026-10-23)
 
 - Four experimental conditions, six scenario families and 24 generated task variants; verifier protocol `synthetic-reference-v4` with write and aggregate checks; the `check-isolation` self-check; model-free controls for every variant; the pilot runner and the ledger-only report; the pre-registered protocol (#72).
-- **Run, 2026-10-23:** the 48-trial pilot started and was interrupted when the worker's virtual machine stopped. 20 trials graded and passed, 1 interrupted, 27 not run. No difference between conditions was observed. The pilot is incomplete.
+- **Run, 2026-10-23:** the 48-trial pilot started and was interrupted when the worker's virtual machine stopped. 20 trials graded and passed, 1 interrupted, 27 not run. No difference between conditions was observed. The pilot is incomplete, and the owner closed it as reported on 2026-11-16.
 
 ## Model access and calibration (2026-10-20 to 2026-10-23)
 

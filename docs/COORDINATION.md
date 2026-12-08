@@ -36,14 +36,18 @@ Use HANDOFF_TEMPLATE.md. Link the PR, exact tested commit/run, unavailable check
 
 ## Current integration hazard
 
-As of 2026-11-15 UTC, every implementation slice through the M4 pilot (#72) is
-merged on main at `c05e58d`, and no implementation branch is in flight.
+As of 2026-12-08 UTC, every implementation slice through the M4 pilot (#72) and
+the `full_tool` image fix (#85) is merged on main at `b346f58`. No implementation
+branch is in flight. Two model-free research branches are: the seeded-defect
+analysis of the v4 verifier (#91, `research/verifier-mutants`) and protocol v5
+(#92, `research/verifier-v5`, stacked on #91).
 
-The hazard now is outside Git. The pilot ledger on the dedicated worker holds an
-attempt that was interrupted mid-request on 2026-10-23 and has not been
-reconciled ([RESULTS.md](RESULTS.md)). Opening a ledger registers a controller
-generation, which is a write, so inspect a copy. Do not resume, reconcile or
-clean up without a recorded owner decision.
+The hazard now is outside Git. The owner closed the pilot on 2026-11-16, but the
+pilot ledger on the dedicated worker still holds an attempt that was interrupted
+mid-request on 2026-10-23 and has not been reconciled
+([RESULTS.md](RESULTS.md)). Opening a ledger registers a controller generation,
+which is a write, so inspect a copy. Do not reconcile or clean up without a
+recorded owner decision on the exact change.
 
 See STATUS.md for live capability, evidence and remaining gates. Check live
 issue/PR state before modifying overlapping store or status files.
