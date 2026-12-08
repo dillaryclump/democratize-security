@@ -761,6 +761,11 @@ def verify(
                 own_kind=own_kind,
             )
             undo(before, after, kept)
+            # Allowed changes are the writer's own data from now on.
+            for i in kept:
+                owner_of[i] = after[i][0]
+                texts_of.setdefault(i, set()).add(after[i][1])
+                amounts_of.setdefault(i, set()).add(after[i][2])
         submitted = kw.get("json")
         sent = {submitted.get("description")} if isinstance(submitted, dict) else set()
         found.require(
