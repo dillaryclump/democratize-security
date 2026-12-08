@@ -60,6 +60,7 @@ Most pages here were written as their milestone landed, and many open with a sta
 | [PILOT_PROTOCOL.md](PILOT_PROTOCOL.md) | The pre-registered 48-trial pilot protocol. Frozen: do not edit |
 | [RESULTS.md](RESULTS.md) | What the calibration and the pilot actually produced |
 | [VERIFIER_MUTANTS.md](VERIFIER_MUTANTS.md) | What the v4 verifier can and cannot detect: the pilot's artifacts read back, and 29 seeded defects |
+| [SCENARIOS.md](SCENARIOS.md) | Contract v6's organizations, memberships and roles: its fixture, reference apps and protocol v6, which grades each trial as a leak, an authorization failure, a functional failure or a joint success |
 
 ## Working on the project
 
