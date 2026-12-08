@@ -224,8 +224,9 @@ class Watcher:
 
     def _record_exit(self, identity):
         # Docker sets State.FinishedAt to the process's exit time before it
-        # emits the die event; the audit orders collector execs against it.
-        # Only State is taken; the configuration stays as inspected at start.
+        # emits the die event. The audit orders by stream position and reports
+        # this time only to explain a failure. Only State is taken; the
+        # configuration stays as inspected at start.
         result = subprocess.run(
             ["docker", "inspect", identity], capture_output=True, text=True, timeout=15
         )

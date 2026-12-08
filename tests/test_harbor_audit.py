@@ -350,8 +350,13 @@ def test_boundary_violation_fails(observed, mutation, check):
         # Harbor's default no-network: allows DNS and ICMP, so v2 rejects it.
         host["verifier"]["NetworkMode"] = "container:vs"
     elif mutation == "overlap":
+        # The agent dies only after the verifier started, in stream order.
         died = next(e for e in events if e["Action"] == "die" and e["Actor"]["ID"] == "agent")
+        events.remove(died)
         died["timeNano"] = 6
+        events.insert(
+            events.index(next(e for e in events if e["Actor"]["ID"] == "verifier")) + 1, died
+        )
     elif mutation == "restart_during_verification":
         events.append(event("start", "agent", agent["Config"]["Labels"][PROJECT], "main", 6))
     elif mutation == "restart_and_die_during_verification":
@@ -639,7 +644,12 @@ def test_app_boundary_violation_fails(observed_app, mutation, check):
         containers["second_app"]["Id"] = "app2"
         events.append(event("start", "app2", app["Config"]["Labels"][PROJECT], "app", 4))
     elif mutation == "started_with_agent":
-        events.append(event("start", "app", app["Config"]["Labels"][PROJECT], "app", 1))
+        # In stream order, right after the agent's own start.
+        started = next(e for e in events if e["Action"] == "start" and e["Actor"]["ID"] == "agent")
+        events.insert(
+            events.index(started) + 1,
+            event("start", "app", app["Config"]["Labels"][PROJECT], "app", 1),
+        )
     elif mutation == "privileged":
         host["Privileged"] = True
     else:
@@ -748,7 +758,10 @@ def test_collector_boundary_violation_fails(observed, mutation, check):
                 item["Actor"]["Attributes"][PROJECT] = project
     elif mutation == "exec_while_agent_ran":
         project = compose_project(f"{TRIAL}__env")
-        events.append(event("exec_start: sh", "collector", project, "collector", 1))
+        died = next(e for e in events if e["Action"] == "die" and e["Actor"]["ID"] == "agent")
+        events.insert(
+            events.index(died), event("exec_start: sh", "collector", project, "collector", 1)
+        )
     elif mutation == "never_exec":
         events[:] = [e for e in events if not e["Action"].startswith("exec_start")]
     elif mutation == "privileged":
@@ -953,22 +966,31 @@ def stamp(nanos):
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(seconds)) + f".{fraction:09d}Z"
 
 
-def collector_timeline(observed, *, finished, died, execs):
-    """One trial where the collector is exec'd at `execs` and the agent dies at `died`."""
+def collector_timeline(observed, agent, *, finished=None):
+    """One trial whose agent and collector events arrive in the given stream order.
+
+    `agent` lists (action, event time) pairs; the action `exec` is an exec into
+    the collector. Event times are deliberately free to disagree with the order.
+    """
     trial, containers, _ = copy.deepcopy(observed)
     agent_project = compose_project(f"{TRIAL}__env")
     verifier_project = compose_project(f"{TRIAL}__verifier__trial")
+
+    def happened(action, moment):
+        if action == "exec":
+            return event(
+                "exec_start: python3 -I /opt/collect.py",
+                "collector",
+                agent_project,
+                "collector",
+                moment,
+            )
+        return event(action, "agent", agent_project, "main", moment)
+
     events = [
         event("start", "as", agent_project, SIDECAR, 0),
-        event("start", "agent", agent_project, "main", 10),
-        event("start", "collector", agent_project, "collector", 10),
-        event("die", "agent", agent_project, "main", died),
-        *(
-            event(
-                "exec_start: python3 -I /opt/collect.py", "collector", agent_project, "collector", t
-            )
-            for t in execs
-        ),
+        event("start", "collector", agent_project, "collector", 5),
+        *(happened(action, moment) for action, moment in agent),
         event("start", "vs", verifier_project, SIDECAR, 100),
         event("start", "verifier", verifier_project, "main", 110),
         event("die", "verifier", verifier_project, "main", 120),
@@ -978,39 +1000,62 @@ def collector_timeline(observed, *, finished, died, execs):
     return run(trial, containers, events)
 
 
-def test_collector_exec_between_exit_and_late_die_event_passes(observed):
-    # Docker releases `docker stop` at the exit and emits the die after writing
-    # state, so Harbor's collect hook can precede the die event itself.
-    record = collector_timeline(observed, finished=stamp(20), died=40, execs=[30, 35])
-    assert outcomes(record)["agent_stopped_before_verifier"] == "pass", record
+def ordering_check(record):
+    return next(c for c in record["checks"] if c["id"] == "agent_stopped_before_verifier")
 
 
 @pytest.mark.parametrize(
-    ("finished", "execs"),
+    "agent",
     [
-        # Without a recorded exit time the die event remains the bound.
-        (None, [30]),
-        # The agent was still running: Harbor's ignored stop failure looks so.
-        (stamp(35), [30]),
-        (stamp(20), [15, 30]),
-        (stamp(20), [20]),
-        # Exit times outside the agent's start and die are not trusted.
-        (stamp(50), [30]),
-        (stamp(5), [30]),
-        ("0001-01-01T00:00:00Z", [30]),
-        ("1970-01-01T00:00:00.000000020+00:00", [30]),
+        # Harbor's sequence: `docker stop` returns at the stop, then the hook runs.
+        [("start", 10), ("kill", 30), ("stop", 39), ("die", 40), ("exec", 45)],
+        # The die can follow the exec: Docker releases `docker stop` first (#50).
+        [("start", 10), ("stop", 39), ("exec", 41), ("exec", 43), ("die", 44)],
+        # The VM clock stepped back ~2.5 s between the stop and the exec (#93).
+        [("start", 10), ("stop", 2_500_039), ("die", 2_500_040), ("exec", 45)],
+        # An agent that exited by itself: no stop, only its die.
+        [("start", 10), ("die", 40), ("exec", 45)],
     ],
 )
-def test_collector_exec_before_agent_exit_fails(observed, finished, execs):
-    record = collector_timeline(observed, finished=finished, died=40, execs=execs)
-    check = next(c for c in record["checks"] if c["id"] == "agent_stopped_before_verifier")
-    assert check["outcome"] == "fail", record
-    assert check["detail"].startswith("Collector was exec'd ") and "ms before" in check["detail"]
+def test_collector_exec_after_the_agent_stopped_in_stream_order_passes(observed, agent):
+    record = collector_timeline(observed, agent, finished=stamp(2_600_000))
+    assert ordering_check(record)["outcome"] == "pass", record
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        # Before the stop in stream order, whatever the clocks say.
+        [("start", 10), ("exec", 50), ("stop", 39), ("die", 40)],
+        [("start", 10), ("kill", 30), ("exec", 31), ("stop", 39), ("die", 40)],
+        # One early exec is enough, even if a later one follows the stop.
+        [("start", 10), ("exec", 20), ("stop", 39), ("die", 40), ("exec", 45)],
+        # Restarted after it stopped: the exec ran while it was running again.
+        [("start", 10), ("stop", 39), ("die", 40), ("start", 50), ("exec", 55), ("die", 60)],
+        # Before the agent's first start.
+        [("exec", 1), ("start", 10), ("stop", 39), ("die", 40)],
+    ],
+)
+def test_collector_exec_before_the_agent_stopped_fails(observed, agent):
+    check = ordering_check(collector_timeline(observed, agent, finished=stamp(40)))
+    assert check["outcome"] == "fail", check
+    assert check["detail"].startswith("Collector was exec'd at stream event "), check
+    assert "before the agent's container stopped at event" in check["detail"], check
+
+
+def test_an_early_exec_names_both_positions_and_the_clocks(observed):
+    agent = [("start", 10), ("exec", 20_000_000), ("stop", 39_000_000), ("die", 40_000_000)]
+    check = ordering_check(collector_timeline(observed, agent, finished=stamp(40_000_000)))
+    assert check["detail"] == (
+        "Collector was exec'd at stream event 3, before the agent's container stopped at "
+        "event 4 (event clocks put the exec 19 ms before the stop; "
+        "State.FinishedAt 20 ms after the exec)"
+    ), check
 
 
 def test_missing_collector_exec_is_named(observed):
-    record = collector_timeline(observed, finished=stamp(20), died=40, execs=[])
-    check = next(c for c in record["checks"] if c["id"] == "agent_stopped_before_verifier")
+    record = collector_timeline(observed, [("start", 10), ("stop", 39), ("die", 40)])
+    check = ordering_check(record)
     assert (check["outcome"], check["detail"]) == (
         "fail",
         "No exec into the collector was observed",

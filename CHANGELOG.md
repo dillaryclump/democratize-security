@@ -4,6 +4,10 @@ What was built, grouped by milestone gate, newest first. Numbers refer to pull r
 
 No version has been tagged or published. Everything below is unreleased development at version `0.1.0.dev0`. For what is implemented right now see [docs/STATUS.md](docs/STATUS.md), and for what the model runs produced see [docs/RESULTS.md](docs/RESULTS.md).
 
+## Audit reliability (2026-12-08)
+
+- The Harbor audit's stop check orders the agent's `stop` and the collector's execs by their position in Docker's event stream instead of by timestamps. A host clock that steps backward can no longer fail a correct trial, as it once did on the test VM. The order it relies on was confirmed in Docker 29.9.1's source ([HARBOR_AUDIT.md](docs/HARBOR_AUDIT.md#event-order), issue #93).
+
 ## Verifier research (2026-12-08)
 
 - Read back the pilot's 20 graded artifacts: each agent added the reference route, give or take formatting, so the pilot's ceiling comes from the tasks, not from defects the verifier missed (#94, issue #91).

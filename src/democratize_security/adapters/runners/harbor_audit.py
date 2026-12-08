@@ -167,6 +167,34 @@ def _nanos(stamp) -> int | None:
     return seconds * 1_000_000_000 + int((match.group(7) or "").ljust(9, "0"))
 
 
+def _early_exec(events: list[dict], exec_at: int, stopped: int, agent: dict) -> str:
+    """Why a collector exec failed ordering: stream positions, then the clocks' view."""
+    detail = (
+        f"Collector was exec'd at stream event {exec_at}, before the agent's container "
+        f"stopped at event {stopped}"
+    )
+    clocks = []
+    try:
+        lead = int(events[stopped]["timeNano"]) - int(events[exec_at]["timeNano"])
+        clocks.append(
+            f"event clocks put the exec {abs(lead) / 1e6:.0f} ms "
+            f"{'before' if lead > 0 else 'after'} the {events[stopped].get('Action')}"
+        )
+    except (KeyError, TypeError, ValueError):
+        pass
+    finished = _nanos((agent.get("State") or {}).get("FinishedAt"))
+    if finished is not None:
+        try:
+            lead = finished - int(events[exec_at]["timeNano"])
+            clocks.append(
+                f"State.FinishedAt {abs(lead) / 1e6:.0f} ms "
+                f"{'after' if lead > 0 else 'before'} the exec"
+            )
+        except (KeyError, TypeError, ValueError):
+            pass
+    return detail + (f" ({'; '.join(clocks)})" if clocks else "")
+
+
 def _tmpfs_size(options: str) -> int | None:
     """The declared tmpfs size in bytes; None if unbounded or not a plain size.
 
@@ -301,7 +329,9 @@ def audit(
     `exec_users` are task.toml users that would override the containers' own.
     `limits` may declare an `app` entry from the verifier compose file.
     `volumes` maps volume names to `docker volume inspect` documents captured
-    while the trial's containers ran.
+    while the trial's containers ran. `events` are Docker container events in
+    the order one `docker events` stream delivered them; ordering checks use
+    that order, not event times.
     """
     agent_project = compose_project(f"{trial_name}__env")
     verifier_project = compose_project(f"{trial_name}__verifier__trial")
@@ -373,54 +403,60 @@ def audit(
                 raise AssertionError("A trial container shares a PID, IPC or UTS namespace")
 
     def ordering():
+        """Order by position in Docker's event stream, which needs no clock.
+
+        Docker publishes each event to a subscriber before the action that
+        logged it returns, so causally ordered events arrive in order. It
+        publishes `stop` only after the container's process has exited and
+        before `docker stop` returns, and `exec_start` before the exec'd
+        process starts. A wall clock that steps backward cannot reorder the
+        stream; event times and `State.FinishedAt` are only reported. An
+        event the daemon drops for a slow reader removes evidence, so the
+        check fails closed.
+        """
         agent, verifier = main(agent_project), main(verifier_project)
 
-        def moments(container: dict, action: str) -> list[int]:
-            times = [
-                int(e["timeNano"])
-                for e in events
-                if e.get("Action") == action and e.get("Actor", {}).get("ID") == container["Id"]
+        def positions(container: dict, actions: set) -> list[int]:
+            return [
+                index
+                for index, e in enumerate(events)
+                if e.get("Action") in actions and e.get("Actor", {}).get("ID") == container["Id"]
             ]
-            if not times:
+
+        def observed(container: dict, action: str) -> list[int]:
+            found = positions(container, {action})
+            if not found:
                 raise Unavailable(f"No observed {action} event")
-            return times
+            return found
 
         # Every agent start, including any restart, must end in a die before
         # any verifier-side container, including the candidate app, starts.
-        moments(verifier, "start")
+        observed(verifier, "start")
         verifier_starts = [
-            moment
+            index
             for container in by_project[verifier_project]
-            for moment in moments(container, "start")
+            for index in observed(container, "start")
         ]
-        agent_started = max(moments(agent, "start"))
-        agent_stopped = max(moments(agent, "die"))
-        if not (agent_started < agent_stopped < min(verifier_starts)):
+        agent_started = max(observed(agent, "start"))
+        agent_died = max(observed(agent, "die"))
+        if not (agent_started < agent_died < min(verifier_starts)):
             raise AssertionError("Agent container was running when verification started")
-        # Extraction happens only after the worker stopped: every exec into the
-        # collector (the collect hook, Harbor's file probes) follows its exit.
-        # Docker records the exit time (`State.FinishedAt`, re-inspected at the
-        # die) before it releases `docker stop`, but emits the die event only
-        # after writing the container's state, so Harbor's next exec can carry
-        # an earlier timestamp than the die. Without a consistent exit time the
-        # later die is the bound.
-        exited = _nanos((agent.get("State") or {}).get("FinishedAt"))
-        if exited is None or not agent_started < exited <= agent_stopped:
-            exited = agent_stopped
+        # Extraction happens only after the worker stopped: after the agent's
+        # last start, a stop or die precedes every exec into the collector
+        # (the collect hook, Harbor's file probes). The die itself may follow
+        # the first exec, because Docker releases `docker stop` first.
+        stopped = min(p for p in positions(agent, {"stop", "die"}) if p > agent_started)
         for container in collectors():
             execs = [
-                int(e["timeNano"])
-                for e in events
+                index
+                for index, e in enumerate(events)
                 if str(e.get("Action", "")).startswith("exec_start")
                 and e.get("Actor", {}).get("ID") == container["Id"]
             ]
             if not execs:
                 raise AssertionError("No exec into the collector was observed")
-            if min(execs) <= exited:
-                lead = (exited - min(execs)) / 1_000_000
-                raise AssertionError(
-                    f"Collector was exec'd {lead:.0f} ms before the agent's container stopped"
-                )
+            if min(execs) < stopped:
+                raise AssertionError(_early_exec(events, min(execs), stopped, agent))
 
     def privilege():
         for project in by_project:
