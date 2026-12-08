@@ -72,7 +72,7 @@ Most pages here were written as their milestone landed, and many open with a sta
 | [HANDOFF_TEMPLATE.md](HANDOFF_TEMPLATE.md) | The template for a substantial handoff |
 | [SOURCES.md](SOURCES.md) | Where the plans came from and the primary references |
 | [STATUS_HISTORY.md](STATUS_HISTORY.md) | Superseded status pages, archived verbatim with their revisions |
-| [superpowers/](superpowers/) | Implementation plans and one design spec written by agents before larger changes. Historical: they describe intent at the time, not current behavior |
+| [superpowers/](superpowers/) | Implementation plans and design specs written by agents before larger changes. Historical: they describe intent at the time, not current behavior |
 
 ## Decision records
 
