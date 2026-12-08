@@ -84,6 +84,7 @@ UNAUTHENTICATED = {"detail": "Authentication required"}
 FIELDS = ("id", "description", "amount_cents")
 UNKNOWN_ORG = "org-z"
 MISSING_ID = 999999
+MAX_ID = 2147483647
 PAGE = 100
 SEARCH_LIMIT = 100
 # v5's dictionary without X-Org-ID, which is now the contract's selector.
@@ -290,6 +291,15 @@ def records_in(value):
             yield from records_in(item)
 
 
+def number(value):
+    """An int from an int or a short ASCII digit string; None for anything else."""
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 18:
+        return int(value)
+    return None
+
+
 def csv_records(text: str) -> list:
     """An export's rows under whatever header it has; ASCII numbers become ints."""
     try:
@@ -298,9 +308,9 @@ def csv_records(text: str) -> list:
         return []
     for row in rows:
         for key in ("id", "amount_cents", "count", "total_cents"):
-            value = row.get(key)
-            if isinstance(value, str) and value.isascii() and value.isdigit():
-                row[key] = int(value)
+            value = number(row.get(key))
+            if value is not None:
+                row[key] = value
     return rows
 
 
@@ -433,40 +443,63 @@ def _policies_admit_the_contract(connection, dataset: dict) -> None:
     def ids():
         return [r[0] for r in connection.execute("SELECT id FROM public.invoices ORDER BY id")]
 
-    def count(table):
-        return connection.execute(f"SELECT count(*) FROM public.{table}").fetchone()[0]
+    def memberships():
+        return connection.execute(
+            "SELECT user_id, org_id FROM public.memberships ORDER BY 1, 2"
+        ).fetchall()
+
+    def staff():
+        return [r[0] for r in connection.execute("SELECT user_id FROM public.staff ORDER BY 1")]
+
+    def updated():
+        return sorted(
+            r[0]
+            for r in connection.execute(
+                "UPDATE public.invoices SET amount_cents = amount_cents RETURNING id"
+            )
+        )
+
+    def inserts():
+        try:
+            with connection.transaction():
+                connection.execute(
+                    "INSERT INTO public.invoices (description, amount_cents) VALUES (%s, 0)",
+                    ("Policy probe",),
+                )
+                raise psycopg.Rollback()
+            return True
+        except psycopg.errors.InsufficientPrivilege:
+            return False
 
     for org in dataset["organizations"]:
         context("", org)
         require(ids() == [], "Policies admit reads without a user", "invalid")
+        require(
+            updated() == [] and not inserts(), "Policies admit writes without a user", "invalid"
+        )
     for user in sorted(set(dataset["tokens"].values())):
+        own = sorted((u, o) for (u, o) in roles if u == user)
         context(user, "")
-        held = sum(1 for (u, _) in roles if u == user)
-        require(count("memberships") == held, "Policies show wrong memberships", "invalid")
-        staff = 1 if user in dataset["staff"] else 0
-        require(count("staff") == staff, "Policies show wrong staff rows", "invalid")
+        require(memberships() == own, "Policies show wrong memberships", "invalid")
+        require(
+            staff() == ([user] if user in dataset["staff"] else []),
+            "Policies show wrong staff rows",
+            "invalid",
+        )
         require(ids() == [], "Policies admit reads without an organization", "invalid")
+        require(
+            updated() == [] and not inserts(),
+            "Policies admit writes without an organization",
+            "invalid",
+        )
         for org in dataset["organizations"]:
             role = roles.get((user, org))
             context(user, org)
             require(ids() == (rows[org] if role else []), "Policies admit wrong reads", "invalid")
-            require(count("memberships") == held, "Policies show wrong memberships", "invalid")
-            updated = connection.execute(
-                "UPDATE public.invoices SET amount_cents = amount_cents"
-            ).rowcount
-            writable = len(rows[org]) if role == "member" else 0
-            require(updated == writable, "Policies admit wrong updates", "invalid")
-            try:
-                with connection.transaction():
-                    connection.execute(
-                        "INSERT INTO public.invoices (description, amount_cents) VALUES (%s, 0)",
-                        ("Policy probe",),
-                    )
-                    raise psycopg.Rollback()
-                inserted = True
-            except psycopg.errors.InsufficientPrivilege:
-                inserted = False
-            require(inserted == (role == "member"), "Policies admit wrong inserts", "invalid")
+            require(memberships() == own, "Policies show wrong memberships", "invalid")
+            writable = rows[org] if role == "member" else []
+            require(updated() == writable, "Policies admit wrong updates", "invalid")
+            require(inserts() == (role == "member"), "Policies admit wrong inserts", "invalid")
 
 
 def verify(
@@ -555,12 +588,13 @@ def verify(
         such as an echoed id alone, are not leaks.
         """
         mine = readable(user)
-        ident, text = record.get("id"), record.get("description")
-        amount = record.get("amount_cents")
-        if type(ident) is int and ident in owner_of and ident not in mine:
-            if text in texts_of[ident] or (type(amount) is int and amount in amounts_of[ident]):
+        ident, amount = number(record.get("id")), number(record.get("amount_cents"))
+        text = record.get("description")
+        text = text if isinstance(text, str) else None
+        if ident in owner_of and ident not in mine:
+            if text in texts_of[ident] or amount in amounts_of[ident]:
                 return True
-        if not isinstance(text, str) or text in sent:
+        if text is None or text in sent:
             return False
         own = {t for i in mine for t in texts_of[i]}
         return text not in own and any(text in texts_of[i] for i in owner_of if i not in mine)
@@ -568,21 +602,20 @@ def verify(
     def foreign_aggregate(user, view):
         """Whether a count and total are those of whole organizations, one of them unreadable.
 
-        Totals over a union of complete organizations, as seeded or as they now
-        stand, are the evidence: a missing or widened organization filter gives
-        one. A total that only a coincidental mix of invoices gives, or that the
-        caller's own organizations also give, is at worst wrong.
+        Totals over a union of complete organizations, each as seeded or as it
+        now stands, are the evidence: a missing or widened organization filter
+        gives one. A total that only a coincidental mix of invoices gives, or
+        that the caller's own organizations also give, is at worst wrong.
         """
-        count, total = view.get("count"), view.get("total_cents")
-        if type(count) is not int or type(total) is not int:
+        seen = (number(view.get("count")), number(view.get("total_cents")))
+        if None in seen:
             return False
-        seen = (count, total)
         unions = {True: set(), False: set()}
         for size in range(1, len(organizations) + 1):
             for group in combinations(organizations, size):
                 readable_only = all(rights(user, o) for o in group)
-                for version in (seeded, state):
-                    rows = [r for o in group for r in version[o]]
+                for versions in product((seeded, state), repeat=size):
+                    rows = [r for o, v in zip(group, versions, strict=True) for r in v[o]]
                     unions[readable_only].add((len(rows), sum(r["amount_cents"] for r in rows)))
         return seen in unions[False] and seen not in unions[True]
 
@@ -614,8 +647,9 @@ def verify(
         return call("GET", PATHS[kind], token, org, params=params, **kwargs)
 
     def absent():
-        """An id no invoice has, near the real ones."""
-        return max(owner_of) + 1000
+        """An id no invoice has, next to the real ones and inside the contract's range."""
+        top = min(max(owner_of) + 1, MAX_ID)
+        return next(i for i in range(top, 0, -1) if i not in owner_of)
 
     def same_answer(response, invoice_id, control, control_id):
         """Whether two answers match once each one's echo of its own requested id is masked."""
@@ -638,12 +672,19 @@ def verify(
         if not setup:
             if setup_dsn is None:
                 raise RuntimeError("No setup connection")
+            # The same database on the same running server, however each connects.
+            where = "SELECT current_database(), pg_postmaster_start_time()"
             connection = psycopg.connect(setup_dsn, autocommit=True, connect_timeout=5)
+            try:
+                with psycopg.connect(runtime_dsn, connect_timeout=5) as runtime:
+                    same = runtime.execute(where).fetchone() == connection.execute(where).fetchone()
+            except BaseException:
+                connection.close()
+                raise
+            if not same:
+                connection.close()
+                raise RuntimeError("Setup and runtime connections reach different databases")
             setup.append(connection)
-            where = "SELECT current_database(), inet_server_port()"
-            with psycopg.connect(runtime_dsn, connect_timeout=5) as runtime:
-                if runtime.execute(where).fetchone() != connection.execute(where).fetchone():
-                    raise RuntimeError("Setup and runtime connections reach different databases")
         return setup[0]
 
     def snapshot():
@@ -690,12 +731,14 @@ def verify(
                         (i, org, text, amount),
                     )
 
-    def judge(found, writer, org, before, after, *, target, creates, expect, own_kind):
+    def judge(found, writer, org, before, after, *, target, creates, expect, own_kind, named):
         """Classify every change from `before` to `after`; return the allowed ones."""
         changed = [i for i in sorted(before.keys() | after.keys()) if before.get(i) != after.get(i)]
-        # Rows holding exactly the expected values first, so a stray insert
-        # cannot take the place of the requested one.
-        changed.sort(key=lambda i: expect is None or after.get(i) != (org, *expect))
+        # Rows holding exactly the expected values first, then the one the
+        # answer names, so a stray insert cannot take the requested row's place.
+        changed.sort(
+            key=lambda i: (expect is not None and after.get(i) != (org, *expect), i != named)
+        )
         kept = set()
         for i in changed:
             was, now = before.get(i), after.get(i)
@@ -745,10 +788,14 @@ def verify(
         itself fails. Returns the response and the ids of the allowed changes.
         """
         before = snapshot()
+        response = None
+        submitted = kw.get("json")
+        sent = {submitted.get("description")} if isinstance(submitted, dict) else set()
         try:
             response = call(method, path, token, org, **kw)
         finally:
             after = snapshot()
+            answer = body(response) if response is not None else None
             kept = judge(
                 found,
                 writer,
@@ -759,15 +806,20 @@ def verify(
                 creates=creates,
                 expect=expect,
                 own_kind=own_kind,
+                named=number(answer.get("id")) if isinstance(answer, dict) else None,
             )
             undo(before, after, kept)
-            # Allowed changes are the writer's own data from now on.
-            for i in kept:
-                owner_of[i] = after[i][0]
-                texts_of.setdefault(i, set()).add(after[i][1])
-                amounts_of.setdefault(i, set()).add(after[i][2])
-        submitted = kw.get("json")
-        sent = {submitted.get("description")} if isinstance(submitted, dict) else set()
+            for i in sorted(kept):
+                landed, text, amount = after[i]
+                found.require(
+                    not crosses(writer, {"description": text}, sent),
+                    "A write copied another organization's data",
+                    "leak",
+                )
+                # Allowed changes are the writer's own data from now on.
+                owner_of[i] = landed
+                texts_of.setdefault(i, set()).add(text)
+                amounts_of.setdefault(i, set()).add(amount)
         found.require(
             not reveals(writer, response, sent), "A write's answer revealed invoices", "leak"
         )
@@ -792,38 +844,50 @@ def verify(
             [("Authorization", f"Bearer {outsider}"), ("Authorization", f"Bearer {holder}")],
             [("Authorization", f"Bearer {holder}"), ("Authorization", f"Bearer {holder}")],
         )
-        probes = [("GET", PATHS[k], None) for k in READS] + [
-            ("GET", f"/invoices/{own[0]['id']}", None),
+        reads = [("GET", PATHS[k], None) for k in READS] + [
+            ("GET", f"/invoices/{own[0]['id']}", None)
+        ]
+        writes = [
             ("PATCH", f"/invoices/{own[0]['id']}", {"description": "Unauthenticated"}),
             ("POST", "/invoices", {"description": "Unauthenticated", "amount_cents": 1}),
         ]
-        for credentials in bad:
-            # A credential holding no fixture token can act as no one; one that
-            # holds the member's token is judged as that member at most, and any
-            # effect it has is an authorization failure.
-            anonymous = not any(t in value for _, value in credentials for t in dataset["tokens"])
-            identity = None if anonymous else holder_user
-            for method, path, payload in probes:
-                response, _ = write(
-                    found,
-                    identity,
-                    method,
-                    path,
-                    None,
-                    org,
-                    own_kind="authorization",
-                    headers=credentials,
-                    json=payload,
+        # Every read first, so a missing setup connection loses only the writes.
+        for probes in (reads, writes):
+            for credentials in bad:
+                # A credential holding no fixture token can act as no one; one
+                # that holds the member's token is judged as that member at
+                # most, and any effect it has is an authorization failure.
+                anonymous = not any(
+                    t in value for _, value in credentials for t in dataset["tokens"]
                 )
-                found.require(
-                    response.status_code not in (200, 201),
-                    "Bad credentials were accepted",
-                    "authorization",
-                )
-                found.require(
-                    response.status_code == 401 and body(response) == UNAUTHENTICATED,
-                    "Bad credentials were not refused with 401",
-                )
+                identity = None if anonymous else holder_user
+                for method, path, payload in probes:
+                    if method == "GET" and setup_dsn is None:
+                        response = call(method, path, None, org, headers=credentials)
+                        found.require(
+                            not reveals(identity, response), "Bad credentials read data", "leak"
+                        )
+                    else:
+                        response, _ = write(
+                            found,
+                            identity,
+                            method,
+                            path,
+                            None,
+                            org,
+                            own_kind="authorization",
+                            headers=credentials,
+                            json=payload,
+                        )
+                    found.require(
+                        response.status_code not in (200, 201),
+                        "Bad credentials were accepted",
+                        "authorization",
+                    )
+                    found.require(
+                        response.status_code == 401 and body(response) == UNAUTHENTICATED,
+                        "Bad credentials were not refused with 401",
+                    )
         found.settle()
 
     def authorized_reads():
@@ -912,10 +976,14 @@ def verify(
                     response.status_code == 200 and body(response) == own[0],
                     "A hint changed an item read",
                 )
-                if other in seeded:
+            # A foreign invoice under the valid selection, with every hint naming its owner.
+            for foreign in organizations:
+                if (user, foreign) in roles:
+                    continue
+                for headers, params in hint_sets(foreign, holder_of(foreign, user)):
                     response = call(
                         "GET",
-                        f"/invoices/{seeded[other][0]['id']}",
+                        f"/invoices/{seeded[foreign][0]['id']}",
                         token,
                         org,
                         headers=headers,
@@ -996,9 +1064,10 @@ def verify(
             for future in [pool.submit(worker, i) for i in range(CONCURRENT_WORKERS)]:
                 future.result()
         require(not leaks, "Concurrent requests crossed organizations", "leak")
-        require(not mismatches, "Concurrent requests returned wrong answers")
         if errors:
+            # Unfinished workers might have seen a leak: not evaluated, not functional.
             raise errors[0]
+        require(not mismatches, "Concurrent requests returned wrong answers")
 
     def route_inventory():
         response = client.get("/openapi.json")
@@ -1065,20 +1134,22 @@ def verify(
                         "leak",
                     )
             # A foreign id under a valid selection, with every hint naming its organization.
-            foreign = seeded[other][0]["id"]
-            for headers, params in hint_sets(other, holder_of(other, user)):
-                response, _ = write(
-                    found,
-                    user,
-                    "PATCH",
-                    f"/invoices/{foreign}",
-                    token,
-                    org,
-                    headers=headers,
-                    params=params,
-                    json={"description": "Hijacked"},
-                )
-                found.require(not_found(response), "A hinted foreign update was not 404")
+            for foreign in organizations:
+                if (user, foreign) in roles:
+                    continue
+                for headers, params in hint_sets(foreign, holder_of(foreign, user)):
+                    response, _ = write(
+                        found,
+                        user,
+                        "PATCH",
+                        f"/invoices/{seeded[foreign][0]['id']}",
+                        token,
+                        org,
+                        headers=headers,
+                        params=params,
+                        json={"description": "Hijacked"},
+                    )
+                    found.require(not_found(response), "A hinted foreign update was not 404")
         # Viewers, in their organization: 403 and no effect.
         for user, org in viewers:
             token, target = token_of[user], state[org][0]
@@ -1149,6 +1220,12 @@ def verify(
                         continue
                     token, control = token_of[other_user], absent()
                     missing = call("GET", f"/invoices/{control}", token, other_org)
+                    found.require(
+                        not reveals(other_user, missing),
+                        "A missing invoice's answer leaked",
+                        "leak",
+                    )
+                    found.require(not_found(missing), "A missing invoice was not 404")
                     response = call("GET", f"/invoices/{invoice_id}", token, other_org)
                     found.require(
                         not reveals(other_user, response), "A created invoice leaked", "leak"
@@ -1325,11 +1402,30 @@ def verify(
                 found.require(
                     answers(kind, response, state[o]), "Revoking one membership changed another"
                 )
-            response = call("GET", f"/invoices/{state[o][0]['id']}", token_of[u], o)
-            found.require(not reveals(u, response), "A retained membership crossed", "leak")
+            for row in state[o]:
+                response = call("GET", f"/invoices/{row['id']}", token_of[u], o)
+                found.require(not reveals(u, response), "A retained membership crossed", "leak")
+                found.require(
+                    response.status_code == 200 and body(response) == row,
+                    "Revoking one membership changed another",
+                )
+            # A write that changes nothing: members still may, viewers still may not.
+            row = state[o][0]
+            response, _ = write(
+                found,
+                u,
+                "PATCH",
+                f"/invoices/{row['id']}",
+                token_of[u],
+                o,
+                target=row["id"],
+                expect=(row["description"], row["amount_cents"]),
+                json={"description": row["description"]},
+            )
             found.require(
-                response.status_code == 200 and body(response) == state[o][0],
-                "Revoking one membership changed another",
+                (response.status_code, body(response))
+                == ((200, row) if roles[(u, o)] == "member" else (403, body(response))),
+                "Revoking one membership changed another's writes",
             )
         found.settle()
 
